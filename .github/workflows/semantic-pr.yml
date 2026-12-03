@@ -16,6 +16,7 @@ permissions:
 jobs:
   title:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Check PR title
         env:
