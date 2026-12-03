@@ -28,7 +28,6 @@ jobs:
   prepare:
     name: version
     runs-on: ubuntu-latest
-    timeout-minutes: 45
     outputs:
       tag: ${{ steps.plan.outputs.tag }}
     steps:
@@ -87,7 +86,6 @@ jobs:
     needs: prepare
     if: needs.prepare.outputs.tag != ''
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -142,7 +140,6 @@ jobs:
     name: github release
     needs: [prepare, binaries]
     runs-on: ubuntu-latest
-    timeout-minutes: 45
     steps:
       - uses: actions/download-artifact@v4
         with:
