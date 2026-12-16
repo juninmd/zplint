@@ -45,7 +45,9 @@ jobs:
             exit 0
           fi
           current=$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version = "\(.*\)"/\1/p}' Cargo.toml | head -1)
-          last=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)
+          # Usa a maior tag semver existente, nao so as alcancaveis: uma tag
+          # orfa de uma release que falhou (ex. v0.6.4) ainda ocupa o numero.
+          last=$(git tag --list 'v*' --sort=-v:refname | head -1)
           range=${last:+$last..}HEAD
           # Base the bump on the newest tag, not on a Cargo.toml that may lag it.
           base=${last#v}; base=${base:-$current}
