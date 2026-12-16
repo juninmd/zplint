@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.5] - 2026-12-16
+
+### Bug Fixes
+
+- **ci:** base release bump on highest semver tag (#53)
+
 ## [0.6.3] - 2026-11-20
 
 ### Bug Fixes
