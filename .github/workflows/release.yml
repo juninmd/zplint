@@ -33,6 +33,11 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
+          # Release from the current tip of master, not from the commit that triggered
+          # this run: runs are queued by the concurrency group, so by the time one starts
+          # master may already hold newer commits (or the previous run's release commit),
+          # and a release commit built on an older sha can never be pushed.
+          ref: master
           fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
 
@@ -55,6 +60,14 @@ jobs:
             echo "tag=" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          # A tag that is not in master's history (left by a run whose push failed half
+          # way, before pushes were atomic) still blocks `git tag`: take the next free one.
+          while git rev-parse -q --verify "refs/tags/v$next" >/dev/null; do
+            echo "::warning::tag v$next already exists outside master's history; skipping it"
+            IFS=. read -r maj min pat <<<"$next"
+            next="$maj.$min.$((pat + 1))"
+          done
+          echo "releasing v$next"
 
           scripts/release.sh notes "$next" "$range" > notes.md
           # Workspace version + the path deps that pin it (`version = "x", path = ...`).
@@ -72,7 +85,20 @@ jobs:
           git add Cargo.toml Cargo.lock CHANGELOG.md
           git commit -m "chore(release): v$next [skip ci]"
           git tag -a "v$next" -m "v$next"
-          git push origin HEAD:master "v$next"
+          base_sha=$(git rev-parse HEAD~1)
+          # Atomic: the release commit and its tag land together or not at all, so a
+          # rejected branch push can no longer leave an orphan tag behind.
+          if ! git push --atomic origin HEAD:master "v$next"; then
+            git fetch --quiet origin master
+            if [ "$(git rev-parse FETCH_HEAD)" != "$base_sha" ]; then
+              # Someone pushed to master while this job ran; that push queued its own
+              # Release run, which will release these commits together with the new ones.
+              echo "::notice::master moved during the release; the next Release run will publish it"
+              echo "tag=" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            exit 1
+          fi
           echo "tag=v$next" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v4
