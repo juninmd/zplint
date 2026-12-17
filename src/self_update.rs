@@ -130,7 +130,8 @@ fn download_verified(agent: &ureq::Agent, release: &Release) -> Result<Vec<u8>> 
     let expected = parse_checksum(&download_text(agent, &sum.browser_download_url)?)
         .context("malformed checksum file")?;
     let bytes = download(agent, &bin.browser_download_url)?;
-    let actual = format!("{:x}", Sha256::digest(&bytes));
+    // sha2 0.11 returns a `hybrid_array::Array`, which no longer implements `LowerHex`.
+    let actual: String = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
     if actual != expected {
         bail!("checksum mismatch for {name}: expected {expected}, got {actual}");
     }
