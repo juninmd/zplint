@@ -79,12 +79,12 @@ jobs:
   audit:
     name: cargo audit
     runs-on: ubuntu-latest
-    # audit-check publishes its result as a check run.
-    permissions:
-      contents: read
-      checks: write
     steps:
       - uses: actions/checkout@v5
-      - uses: rustsec/audit-check@v2
+      # Prebuilt cargo-audit: rustsec/audit-check compiled it from source on every
+      # run (~3 min of the ~3 min job). Same gate: `cargo audit` fails the job on
+      # any vulnerability in Cargo.lock.
+      - uses: taiki-e/install-action@v2
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+          tool: cargo-audit
+      - run: cargo audit
