@@ -1,4 +1,5 @@
 use regex::Regex;
+use std::sync::LazyLock;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Severity {
@@ -137,14 +138,35 @@ pub fn has_guard(scope: &str, var: &str) -> bool {
     false
 }
 
+static RE_PLAYER_NATIVE_ON: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\b(?:set_user_\w+|cs_(?:re)?set_\w+)\s*\(\s*([A-Za-z_]\w*)").unwrap()
+});
+
 /// True if `body` calls a player-mutating native on `var` (set_user_*/cs_set_*).
 pub fn uses_player_native_on(body: &str, var: &str) -> bool {
-    Regex::new(&format!(
-        r"\b(?:set_user_\w+|cs_(?:re)?set_\w+)\s*\(\s*{}\b",
-        regex::escape(var)
-    ))
-    .map(|re| re.is_match(body))
-    .unwrap_or(false)
+    RE_PLAYER_NATIVE_ON
+        .captures_iter(body)
+        .any(|c| c.get(1).is_some_and(|m| m.as_str() == var))
+}
+
+/// True if `hay` contains `ident` as a whole identifier (`\bident\b`).
+pub(crate) fn contains_ident(hay: &str, ident: &str) -> bool {
+    if ident.is_empty() {
+        return false;
+    }
+    let is_word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut from = 0;
+    while let Some(rel) = hay[from..].find(ident) {
+        let start = from + rel;
+        let end = start + ident.len();
+        let before = hay[..start].chars().next_back();
+        let after = hay[end..].chars().next();
+        if !before.is_some_and(is_word) && !after.is_some_and(is_word) {
+            return true;
+        }
+        from = end;
+    }
+    false
 }
 
 pub fn enclosing_body(lines: &[&str], idx: usize) -> String {
@@ -177,28 +199,58 @@ pub fn enclosing_body(lines: &[&str], idx: usize) -> String {
     body.join("\n")
 }
 
+static RE_PUBLIC_DEF: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\bpublic\s+([A-Za-z_]\w*)\s*\(").unwrap());
+static RE_NONPUBLIC_DEF: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?m)^(?:(?:stock|static)\s+)*(?:[A-Za-z_]\w*:)?([A-Za-z_]\w*)\s*\([^;{]*\)\s*(?:\{)?\s*$").unwrap()
+});
+static RE_PUBLIC_CALL_HEAD: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\bpublic\s+([A-Za-z_]\w*)\s*\(").unwrap());
+
 pub fn find_publics(raw: &str) -> Vec<&str> {
-    let re = Regex::new(r"\bpublic\s+([A-Za-z_]\w*)\s*\(").unwrap();
-    re.captures_iter(raw).map(|c| c.get(1).unwrap().as_str()).collect()
+    RE_PUBLIC_DEF.captures_iter(raw).map(|c| c.get(1).unwrap().as_str()).collect()
 }
 
 pub fn find_nonpublics(raw: &str, publics: &[&str]) -> Vec<String> {
     // Bare definitions (`FinishingBlow(target, attacker)`) and `stock`/`static` ones, with an
     // optional return tag. Stock helpers must be in this list or enclosing_function_name
     // cannot recognise them and blames the function above instead.
-    let re = Regex::new(r"(?m)^(?:(?:stock|static)\s+)*(?:[A-Za-z_]\w*:)?([A-Za-z_]\w*)\s*\([^;{]*\)\s*(?:\{)?\s*$").unwrap();
-    let all: Vec<String> = re.captures_iter(raw)
+    let all: Vec<String> = RE_NONPUBLIC_DEF
+        .captures_iter(raw)
         .map(|c| c.get(1).unwrap().as_str().to_string())
         .collect();
     all.into_iter().filter(|n| !publics.contains(&n.as_str())).collect()
 }
 
 pub fn find_function_body_in(lines: &[&str], name: &str) -> String {
-    let re = Regex::new(&format!(r"\bpublic\s+{}\s*\(", regex::escape(name))).unwrap();
     for (i, ln) in lines.iter().enumerate() {
-        if re.is_match(ln) {
+        if RE_PUBLIC_CALL_HEAD
+            .captures(ln)
+            .is_some_and(|c| c.get(1).is_some_and(|m| m.as_str() == name))
+        {
             return enclosing_body(lines, i);
         }
     }
     String::new()
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn contains_ident_respects_word_boundaries() {
+        assert!(contains_ident("foo bar", "bar"));
+        assert!(contains_ident("bar(x)", "bar"));
+        assert!(!contains_ident("foobar", "foo"));
+        assert!(!contains_ident("foo_bar", "foo"));
+    }
+
+    #[test]
+    fn player_native_check_matches_exact_variable() {
+        assert!(uses_player_native_on("set_user_health(id, 100)", "id"));
+        assert!(!uses_player_native_on("set_user_health(id2, 100)", "id"));
+        assert!(uses_player_native_on("cs_set_user_money(player, 10)", "player"));
+    }
 }

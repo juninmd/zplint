@@ -692,15 +692,24 @@ fn handle_destructor(create: &str) -> Option<&'static str> {
 fn is_user_controlled(body_sq: &str, ident: &str) -> bool {
     body_sq.contains(&format!("read_args({},", ident))
         || body_sq.contains(&format!("read_argv(1,{},", ident))
-        || Regex::new(&format!(r"get_user_name\([^,]+,{}\b", regex::escape(ident)))
-            .is_ok_and(|re| re.is_match(body_sq))
-        || Regex::new(&format!(r"get_user_authid\([^,]+,{}\b", regex::escape(ident)))
-            .is_ok_and(|re| re.is_match(body_sq))
+        || captured_ident(&RE_GET_USER_NAME_ARG, body_sq, ident)
+        || captured_ident(&RE_GET_USER_AUTHID_ARG, body_sq, ident)
 }
 
 static RE_CVAR_PTR_ASSIGN: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^\s*(?:new\s+(?:const\s+)?)?(?:[A-Za-z_]\w*:)?([A-Za-z_]\w*)\s*=\s*get_cvar_pointer\s*\(").unwrap()
 });
+static RE_GET_USER_NAME_ARG: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\bget_user_name\([^,]+,([A-Za-z_]\w*)").unwrap());
+static RE_GET_USER_AUTHID_ARG: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\bget_user_authid\([^,]+,([A-Za-z_]\w*)").unwrap());
+static RE_READ_ARGV_ARG: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\bread_argv\([^,]+,([A-Za-z_]\w*)").unwrap());
+
+fn captured_ident(re: &Regex, hay: &str, ident: &str) -> bool {
+    re.captures_iter(hay)
+        .any(|c| c.get(1).is_some_and(|m| m.as_str() == ident))
+}
 
 static PATH_TRAVERSAL_SINKS: &[(&str, usize)] = &[
     ("fopen", 0),
@@ -804,13 +813,13 @@ pub(crate) fn detect_nested_comments(
 /// header across lines if needed). Returns `None` if no non-prototype definition
 /// of `handler` exists in `lines`.
 fn handler_def_param_count(lines: &[&str], sanitized: &[(String, bool)], handler: &str) -> Option<(usize, usize)> {
-    let re = Regex::new(&format!(
-        r"^\s*(?:(?:public|stock|static)\s+)*(?:[A-Za-z_]\w*:)?{}\s*\(",
-        regex::escape(handler)
-    ))
-    .ok()?;
+    static RE_HANDLER_DEF: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^\s*(?:(?:public|stock|static)\s+)*(?:[A-Za-z_]\w*:)?([A-Za-z_]\w*)\s*\(").unwrap()
+    });
     for (idx, (san, _)) in sanitized.iter().enumerate() {
-        let Some(m) = re.find(san) else { continue };
+        let Some(caps) = RE_HANDLER_DEF.captures(san) else { continue };
+        if !caps.get(1).is_some_and(|m| m.as_str() == handler) { continue; }
+        let m = caps.get(0).unwrap();
         // Combine lines until the matching `)` closes at depth 0
         let mut combined = String::new();
         let mut started = false;
@@ -876,11 +885,7 @@ fn handler_def_param_count(lines: &[&str], sanitized: &[(String, bool)], handler
 }
 
 fn is_user_controlled_for_path(body_sq: &str, ident: &str) -> bool {
-    if is_user_controlled(body_sq, ident) {
-        return true;
-    }
-    Regex::new(&format!(r"read_argv\([^,]+,{}\b", regex::escape(ident)))
-        .is_ok_and(|re| re.is_match(body_sq))
+    is_user_controlled(body_sq, ident) || captured_ident(&RE_READ_ARGV_ARG, body_sq, ident)
 }
 
 fn has_path_traversal_check(body: &str, body_sq: &str) -> bool {
@@ -1441,8 +1446,7 @@ pub fn run(raw_clean: &str, lines: &[&str], config: &RulesConfig, issues: &mut V
             for args in extract_call_args(line, "formatex") {
                 if args.len() >= 3 && RE_IDENT_ONLY.is_match(args[0].trim()) {
                     let buf = args[0].trim();
-                    let re_word = Regex::new(&format!(r"\b{}\b", regex::escape(buf))).unwrap();
-                    if args.iter().skip(2).any(|a| re_word.is_match(a)) {
+                    if args.iter().skip(2).any(|a| crate::rules::contains_ident(a, buf)) {
                         issues.push(iss(lineno, format!("formatex() output buffer \"{}\" is also an input; formatex skips copy-back checking - use format()", buf), "formatex_self", false));
                     }
                 }
@@ -1695,7 +1699,7 @@ pub fn run(raw_clean: &str, lines: &[&str], config: &RulesConfig, issues: &mut V
                         let user_controlled = body_sq.contains(&format!("read_args({},", ident))
                             || (body_sq.contains("read_argv(") && body_sq.contains(&format!(",{},", ident)))
                             || body_sq.contains(&format!("get_user_name({},", ident).replacen(ident.as_str(), "", 1))
-                            || Regex::new(&format!(r"get_user_name\([^,]+,{}\b", regex::escape(&ident))).unwrap().is_match(&body_sq);
+                            || captured_ident(&RE_GET_USER_NAME_ARG, &body_sq, &ident);
                         if user_controlled {
                             issues.push(iss(lineno, format!("{}() format argument \"{}\" holds user text; a '%' in chat/nickname is interpreted as a format specifier - use a literal \"%s\"", native, ident), "format_injection", false));
                         }
