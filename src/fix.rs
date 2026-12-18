@@ -1,5 +1,5 @@
 use crate::config::Config;
-use crate::engine::{decode_source, lint_file};
+use crate::engine::{decode_source, encode_source, lint_file};
 use std::path::Path;
 
 /// Errors when the fixed file cannot be read back or written, so the caller does not report it as fixed.
@@ -34,8 +34,7 @@ pub fn auto_fix(
     if fixes > 0 {
         let fixed = rejoin(&raw, &lines);
         // A Windows-1252 plugin goes back byte for byte; re-encoding it as UTF-8 would garble its accents.
-        let bytes = if utf8 { None } else { fixed.chars().map(|c| u8::try_from(u32::from(c)).ok()).collect() };
-        std::fs::write(filepath, bytes.unwrap_or_else(|| fixed.into_bytes()))?;
+        std::fs::write(filepath, encode_source(&fixed, utf8))?;
     }
     Ok(fixes)
 }

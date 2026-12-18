@@ -15,6 +15,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::config::Config;
+use crate::engine::{decode_source, encode_source};
 
 pub fn format_source(src: &str) -> String {
     let mut lines: Vec<String> = src
@@ -277,15 +278,26 @@ pub fn run(root: &Path, cfg: &Config, files: Vec<PathBuf>, check: bool, write: b
     let mut changed = 0usize;
     let mut failed = 0usize;
     for path in &sma_files {
-        let Ok(src) = std::fs::read_to_string(path) else {
-            continue;
+        let (src, utf8) = match std::fs::read(path) {
+            Ok(bytes) => decode_source(bytes),
+            Err(e) => {
+                failed += 1;
+                eprintln!("  x could not read {}: {}", path.display(), e);
+                continue;
+            }
         };
+        let eol = if src.contains("\r\n") { "\r\n" } else { "\n" };
         let formatted = format_source(&src);
+        let formatted = if eol == "\r\n" {
+            formatted.replace('\n', "\r\n")
+        } else {
+            formatted
+        };
         if formatted == src {
             continue;
         }
         if write {
-            if let Err(e) = std::fs::write(path, formatted) {
+            if let Err(e) = std::fs::write(path, encode_source(&formatted, utf8)) {
                 failed += 1;
                 eprintln!("  x could not reformat {}: {}", path.display(), e);
                 continue;
@@ -344,6 +356,41 @@ mod tests {
         let out = format_source(src);
         assert!(out.contains("   keep me"));
         assert!(out.contains("#if defined X\n"));
+    }
+
+    #[test]
+    fn keeps_crlf_and_windows_1252_when_writing() {
+        let dir = std::env::temp_dir().join(format!("zplint_fmt_1252_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.sma");
+        // 0xE9 is "é" in Windows-1252 and not valid UTF-8 on its own.
+        let src = b"// Fun\xe7\xe3o do caf\xe9\r\npublic f()\r\n{\r\nreturn 1\r\n}\r\n";
+        std::fs::write(&file, src).unwrap();
+
+        assert_eq!(run(&dir, &Config::default(), vec![file.clone()], false, true), 0);
+        let expected = b"// Fun\xe7\xe3o do caf\xe9\r\npublic f()\r\n{\r\n\treturn 1\r\n}\r\n";
+        assert_eq!(std::fs::read(&file).unwrap(), expected);
+
+        let src_crlf = "public f()\r\n{\r\n\treturn 1\r\n}\r\n";
+        std::fs::write(&file, src_crlf).unwrap();
+        assert_eq!(run(&dir, &Config::default(), vec![file.clone()], false, true), 0);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), src_crlf);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn read_failure_is_reported_and_fails_the_run() {
+        let dir = std::env::temp_dir().join(format!("zplint_fmt_dir_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // A directory named `*.sma` is discovered as a file; reading it must fail the run
+        // instead of being silently skipped as clean.
+        std::fs::create_dir_all(dir.join("bad.sma")).unwrap();
+        assert_eq!(
+            run(&dir, &Config::default(), vec![PathBuf::from("bad.sma")], false, false),
+            1
+        );
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

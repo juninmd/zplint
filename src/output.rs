@@ -249,14 +249,20 @@ fn print_sarif(results: &[(std::path::PathBuf, Vec<LintIssue>)], limit: usize) {
 }
 
 fn print_junit(results: &[(std::path::PathBuf, Vec<LintIssue>)], limit: usize) {
+    println!("{}", render_junit(results, limit));
+}
+
+fn render_junit(results: &[(std::path::PathBuf, Vec<LintIssue>)], limit: usize) -> String {
     let mut cases = String::new();
     let mut shown = 0usize;
+    // Every emitted testcase carries a `<failure>` element (warnings included), so the
+    // attribute must match the element count or CI dashboards report an inconsistent suite.
     let mut failures = 0usize;
     for (path, issues) in results {
         for iss in issues {
             if shown >= limit { break; }
             shown += 1;
-            if iss.severity == Severity::Error { failures += 1; }
+            failures += 1;
             cases.push_str(&format!(
                 "  <testcase classname=\"{}\" name=\"{}\"><failure message=\"{}\">{}</failure></testcase>\n",
                 xml_escape(&path.to_string_lossy()),
@@ -266,9 +272,9 @@ fn print_junit(results: &[(std::path::PathBuf, Vec<LintIssue>)], limit: usize) {
             ));
         }
     }
-    println!(
+    format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites><testsuite name=\"zplint\" tests=\"{shown}\" failures=\"{failures}\">\n{cases}</testsuite></testsuites>"
-    );
+    )
 }
 
 fn xml_escape(s: &str) -> String {
@@ -315,4 +321,37 @@ pub fn print_realtime(path: &std::path::Path, issues: &[LintIssue], use_color: b
         }
     }
     stdout.reset().ok();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rules::FixSafety;
+
+    fn issue(severity: Severity, rule_id: &'static str) -> LintIssue {
+        LintIssue {
+            lineno: 1,
+            message: "msg".into(),
+            rule_id,
+            severity,
+            fix: FixSafety::None,
+        }
+    }
+
+    #[test]
+    fn junit_failures_attribute_counts_every_emitted_failure() {
+        let results = vec![(
+            std::path::PathBuf::from("a.sma"),
+            vec![
+                issue(Severity::Error, "rule_error"),
+                issue(Severity::Warning, "rule_warning"),
+            ],
+        )];
+        let xml = render_junit(&results, usize::MAX);
+        assert!(xml.contains("tests=\"2\" failures=\"2\""), "{xml}");
+        assert_eq!(xml.matches("<failure ").count(), 2);
+
+        let limited = render_junit(&results, 1);
+        assert!(limited.contains("tests=\"1\" failures=\"1\""), "{limited}");
+    }
 }

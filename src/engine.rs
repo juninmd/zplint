@@ -73,6 +73,25 @@ pub fn decode_source(bytes: Vec<u8>) -> (String, bool) {
     }
 }
 
+/// Inverse of `decode_source`: encode an edited source back to bytes, keeping a
+/// Windows-1252 file byte-compatible with the one that was read.
+pub fn encode_source(text: &str, utf8: bool) -> Vec<u8> {
+    if utf8 {
+        return text.as_bytes().to_vec();
+    }
+    let mut out = Vec::with_capacity(text.len());
+    for c in text.chars() {
+        match u8::try_from(u32::from(c)) {
+            Ok(b) => out.push(b),
+            Err(_) => {
+                let mut buf = [0u8; 4];
+                out.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
+            }
+        }
+    }
+    out
+}
+
 pub fn lint_file(filepath: &std::path::Path, config: &RulesConfig) -> Vec<LintIssue> {
     let raw = match std::fs::read(filepath) {
         Ok(bytes) => decode_source(bytes).0,
