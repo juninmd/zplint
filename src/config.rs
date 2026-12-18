@@ -76,6 +76,10 @@ pub struct RulesConfig {
 
 impl RulesConfig {
     pub fn enabled(&self, rule_id: &str) -> bool {
+        // Fast path for the default config: detectors call this per rule per line.
+        if self.disable.is_empty() && self.only.is_empty() && self.skip.is_empty() {
+            return true;
+        }
         self.selected(rule_id) && !self.disable.iter().any(|d| d == rule_id)
     }
 
@@ -212,6 +216,25 @@ mod tests {
         assert!(cfg.update.auto);
         assert_eq!(cfg.update.check_interval_hours, 24);
         assert_eq!(cfg.update.mode, UpdateMode::Apply);
+    }
+
+    #[test]
+    fn enabled_fast_path_matches_selector_semantics() {
+        let cfg = RulesConfig::default();
+        assert!(cfg.enabled("abort_call"));
+
+        let mut disabled = cfg.clone();
+        disabled.disable.push("abort_call".into());
+        assert!(!disabled.enabled("abort_call"));
+
+        let mut only = cfg.clone();
+        only.only.push("abort_call".into());
+        assert!(only.enabled("abort_call"));
+        assert!(!only.enabled("other_rule"));
+
+        let mut skip = cfg.clone();
+        skip.skip.push("abort_call".into());
+        assert!(!skip.enabled("abort_call"));
     }
 
     #[test]

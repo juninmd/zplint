@@ -487,11 +487,12 @@ paths = ["addons/amxmodx/scripting"]
 exclude = ["archive", "disabled"]
 
 [rules]
-# Original 37 detectors support individual boolean toggles (default: true)
+# Legacy detectors support individual boolean toggles (default: true);
+# every rule id can also be turned off through the disable list below
 client_disconnect_guard = true
 abort_call = false
 
-# Research-driven & semantic rules can be disabled by ID
+# Turn off any research-driven or semantic rule by ID
 disable = ["deprecated_symbols", "get_cvar_hotpath"]
 
 # Set false to bypass the AST/sema pipeline and run the regex engine only
@@ -509,7 +510,7 @@ check_interval_hours = 24
 mode = "apply"
 ```
 
-> Note: When no `zplint.toml` is present, `paths` defaults to `["meus_plugins_organizados"]` and `exclude` defaults to `["00-Old_Archive"]` — pass explicit file or directory paths such as `zplint lint scripting/`. Invalid TOML falls back silently to defaults (`Config::load(...).unwrap_or_default()`).
+> Note: When no `zplint.toml` is present, `paths` defaults to `["meus_plugins_organizados"]` and `exclude` defaults to `["00-Old_Archive"]` — pass explicit file or directory paths such as `zplint lint scripting/`. Invalid TOML prints `zplint: invalid zplint.toml: ...` and exits with status 2; only long-lived `zplint lsp` and `zplint watch` sessions keep running on defaults so editors are not interrupted.
 
 ## Architecture
 
@@ -823,7 +824,7 @@ cargo test
 - `zplint compile` requires external AMX Mod X `.inc` headers via `-i` / `--include`.
 - Generated `.amxx` binaries match AMX Mod X 1.10 runtime behavior rather than being byte-for-byte identical to `amxxpc`.
 - Running `zplint lint` with no arguments scans `paths` from `zplint.toml` (falling back to the author's default `meus_plugins_organizados`); pass file or folder arguments explicitly outside configured projects.
-- Invalid `zplint.toml` syntax silently falls back to defaults.
+- Invalid `zplint.toml` syntax exits with status 2 and an error on stderr, except `zplint lsp` / `zplint watch`, which keep serving on defaults after printing the error.
 
 ## License
 
