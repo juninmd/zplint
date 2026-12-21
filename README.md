@@ -768,8 +768,9 @@ See [`docs/BIOME_PARITY.md`](docs/BIOME_PARITY.md) for the rule research matrix 
 
 ## Automated Releases & CI Gates
 
-Workflows under `.github/workflows/` automate quality checks and release publishing:
+Workflows under `.github/workflows/` automate quality, security, and release gates using the shared [`juninmd/base-actions`](https://github.com/juninmd/base-actions) guardrails (`@main`):
 
+- **Central Validate PR (`central-validate.yml`)**: runs `reusable-validate.yml` on every `pull_request` (build, lint, tests, dependency audit, and committed-secret checks); `contents: read` only.
 - **CI (`ci.yml`)**: `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` on Ubuntu/Windows/macOS, MSRV **1.88** check (`cargo check --workspace --all-targets`), `cargo package --workspace --no-verify`, and `cargo audit` (RustSec).
 - **Semantic PR Title (`semantic-pr.yml`)**: PR titles must follow [Conventional Commits](https://www.conventionalcommits.org), because squash merges use the PR title as the commit message on `master`.
 - **Automatic Semantic Releases (`release.yml` + `scripts/release.sh`)**: every push to `master` inspects commits since the last `v*` tag:
@@ -777,8 +778,12 @@ Workflows under `.github/workflows/` automate quality checks and release publish
   - `fix:` / `perf:` → patch bump (`0.5.0` → `0.5.1`)
   - `type!:` or `BREAKING CHANGE:` → major bump (minor while `0.x`)
   - `docs:`, `chore:`, `ci:`, `test:`, `refactor:`, `style:`, `build:` → no release
-  When a bump is due, CI updates `Cargo.toml`, `Cargo.lock`, and `CHANGELOG.md`, tags `vX.Y.Z`, cross-compiles binaries + `.sha256` + archives for Linux/Windows/macOS, and publishes the GitHub Release consumed by auto `self-update`.
-- **Security Scan (`security.yml`)**: shared security scanning workflow via `juninmd/base-actions`.
+  When a bump is due, CI updates `Cargo.toml`, `Cargo.lock`, and `CHANGELOG.md`, tags `vX.Y.Z`, cross-compiles binaries + `.sha256` + archives for Linux/Windows/macOS, and publishes the GitHub Release consumed by auto `self-update`. Releases are handled by this deterministic script rather than Release Drafter, so no `reusable-release-drafter.yml` caller is needed.
+- **Security Scan (`security.yml`)**: runs `reusable-security-scan.yml` on push, weekly schedule, and manual dispatch to scan git history with Gitleaks and TruffleHog; `contents: read` only.
+- **SAST (`sast.yml`)**: runs `reusable-sast.yml` on push and manual dispatch (TruffleHog, Trivy, Semgrep, zizmor); `contents: read` only.
+- **Comments Scan (`comments-scan.yml`)**: runs `reusable-comments-scan.yml` on issue, pull-request review, and review-comment events plus manual dispatch to catch secrets posted outside git. It intentionally has **no scheduled cron** (event-driven only, keeping Actions cost low) and grants `contents: read`, `issues: read`, and `pull-requests: read`.
+
+All workflows declare least-privilege top-level `permissions`, runner jobs set `timeout-minutes`, PR-triggered workflows define `concurrency` with `cancel-in-progress`, and every third-party action is pinned to a full 40-character commit SHA with its release ref in a comment. Messages added by `comments-scan` are covered by `reusable-comments-scan.yml`; see [`docs/evidence/base-actions-guardrails.png`](docs/evidence/base-actions-guardrails.png) for the guardrail layout.
 
 ## Development
 
