@@ -20,6 +20,12 @@ pub fn resolve_input_files(root: &Path, inputs: &[PathBuf], exclude: &[String]) 
     files
 }
 
+/// Inputs the user typed that do not exist. Skipping them silently made a typo in a CI job look
+/// like a clean run.
+pub fn missing_inputs<'a>(root: &Path, inputs: &'a [PathBuf]) -> Vec<&'a PathBuf> {
+    inputs.iter().filter(|p| !root.join(p).exists()).collect()
+}
+
 fn push_sma_files(root: &Path, base: &Path, exclude: &[String], files: &mut Vec<PathBuf>) {
     if !base.exists() { return; }
     if base.is_file() {

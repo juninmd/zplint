@@ -277,6 +277,7 @@ x 4 issue(s) (3 error(s), 1 warning(s))
 **Exit-code behavior & strict CI mode:**
 
 - By default (`zplint lint`), **errors** return exit code `1`; **warnings** report cleanly without failing the command.
+- A path that does not exist, an unknown rule in `--only`/`--skip` or a file that cannot be read returns exit code `2`, so a typo never looks like a clean run.
 - Pass `--error-on-warnings` (or use `zplint ci`, which also disables ANSI color and skips auto-update) to fail on warnings too:
 
 ```bash
