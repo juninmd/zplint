@@ -671,7 +671,7 @@ Documented from compiler internals, crash reports, and API contracts (sources in
 | `amxmodx_int_float` | error | Float literal into a `set_hudmessage`/`set_dhudmessage`/`emit_sound`/`change_task` int slot |
 | `amxmodx_float_int` | error | Int literal into a `set_hudmessage`/`set_dhudmessage`/`emit_sound`/`change_task` Float slot (fxtime, holdtime, vol, att, newTime, ...) |
 
-### Runtime Crashes (7)
+### Runtime Crashes (8)
 | Rule | Severity | Description |
 |------|----------|-------------|
 | `userid_as_index` | error | `arr[get_user_userid(id)]` — userid is a session counter, not an index (RTE 4) |
@@ -681,6 +681,7 @@ Documented from compiler internals, crash reports, and API contracts (sources in
 | `div_by_runtime` | warning | Division by get_playersnum()/cvar that can be zero (RTE 11) |
 | `pragma_dynamic_stack` | warning | Local array ≥ 2048 cells without `#pragma dynamic` (RTE 3) |
 | `format_injection` | warning | User text (read_args/get_user_name) as format string — `%` in chat crashes |
+| `loop_bound_oob` | error | `i <= sizeof arr` in a loop that indexes `arr` — last iteration is out of bounds (RTE 4); use `< sizeof arr` |
 
 ### HLDS & Engine Limits (10)
 | Rule | Severity | Description |
