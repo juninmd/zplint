@@ -116,7 +116,10 @@ enum Command {
         json: bool,
     },
     /// Watch mode: re-lint on file changes
-    Watch,
+    Watch {
+        /// Files or folders to watch (defaults to `paths` in zplint.toml)
+        files: Vec<PathBuf>,
+    },
     /// Update zplint to the latest GitHub release
     SelfUpdate {
         /// Only check; exit 1 when a newer release exists
@@ -169,7 +172,7 @@ fn should_auto_update(cli: &Cli) -> bool {
     }
     match &cli.command {
         None
-        | Some(Command::Watch)
+        | Some(Command::Watch { .. })
         | Some(Command::Fix { .. })
         | Some(Command::Fmt { .. })
         | Some(Command::Explain { .. })
@@ -193,7 +196,7 @@ fn main() {
         // Long-lived editor/watch sessions keep running on defaults instead of dying.
         Err(err) => {
             eprintln!("zplint: invalid {}: {err}", config::CONFIG_FILE);
-            if matches!(cli.command, Some(Command::Lsp) | Some(Command::Watch)) {
+            if matches!(cli.command, Some(Command::Lsp) | Some(Command::Watch { .. })) {
                 config::Config::default()
             } else {
                 std::process::exit(2);
@@ -206,8 +209,8 @@ fn main() {
     }
 
     match cli.command {
-        Some(Command::Watch) => {
-            watch::start_watch(&root, &cfg);
+        Some(Command::Watch { files }) => {
+            std::process::exit(watch::start_watch(&root, &cfg, &files));
         }
         Some(Command::SelfUpdate { check, version }) => {
             match self_update::run(check, version.as_deref()) {
