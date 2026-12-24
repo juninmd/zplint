@@ -4,21 +4,21 @@
 
 # zplint
 
-**A fast, all-in-one toolchain for Pawn / AMX Mod X plugins: 165 lint rules, formatter, auto-fixer, LSP server, and AMXX 1.10 compiler in a single binary.**<br/>
+**A fast, all-in-one toolchain for Pawn / AMX Mod X plugins: 171 lint rules, formatter, auto-fixer, LSP server, and AMXX 1.10 compiler in a single binary.**<br/>
 Catch compiler errors, HLDS server crashes, engine limit overruns, and Zombie Plague API bugs before a plugin ever loads.
 
 [![CI](https://github.com/juninmd/zplint/actions/workflows/ci.yml/badge.svg)](https://github.com/juninmd/zplint/actions/workflows/ci.yml)
 [![Release](https://github.com/juninmd/zplint/actions/workflows/release.yml/badge.svg)](https://github.com/juninmd/zplint/actions/workflows/release.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![MSRV](https://img.shields.io/badge/rustc-1.88%2B-orange.svg)](#requirements)
-[![Rules](https://img.shields.io/badge/rules-165-10b981.svg)](#rules)
+[![Rules](https://img.shields.io/badge/rules-171-10b981.svg)](#rules)
 [![Auto Update](https://img.shields.io/badge/self--update-enabled%20by%20default-f97316.svg)](#auto-self-update)
 
-[Installation](#installation) · [Auto Self-Update](#auto-self-update) · [Feature Guide](#how-to-enable-and-use-every-feature) · [Configuration](#configuration-zplinttoml) · [165 Rules](#rules) · [Benchmarks](#corpus-validation--performance)
+[Installation](#installation) · [Auto Self-Update](#auto-self-update) · [Feature Guide](#how-to-enable-and-use-every-feature) · [Configuration](#configuration-zplinttoml) · [171 Rules](#rules) · [Benchmarks](#corpus-validation--performance)
 
 <br/>
 
-<img src=".github/assets/readme-header.svg" alt="zplint CLI showcasing demo.sma diagnostics with rule ids" width="880" />
+<img src=".github/assets/screenshots/home-lint.png" alt="zplint lint demo.sma in a terminal: three errors and one warning, each with its line and rule id" width="880" />
 
 </div>
 
@@ -70,7 +70,7 @@ Catch compiler errors, HLDS server crashes, engine limit overruns, and Zombie Pl
 
 | Capability | Command / Mode | What it gives you |
 |---|---|---|
-| **Static Linter** | `zplint lint`, `zplint ci` | 165 rules across `correctness`, `suspicious`, `performance`, `security`, and `style`; Windows-1252 & `#pragma ctrlchar` aware |
+| **Static Linter** | `zplint lint`, `zplint ci` | 171 rules across `correctness`, `suspicious`, `performance`, `security`, and `style`; Windows-1252 & `#pragma ctrlchar` aware |
 | **AST & Semantic Pass** | Enabled by default (`rules.ast = true`) | Scope-aware unused/write-only variables, use-before-init, bitwise-in-condition, local arity, duplicate globals |
 | **Full AMXX API Table** | Automatic | 1,631 native/forward signatures and 3,194 constants across 66 bundled `.inc` headers (arity, tags, includes, typos) |
 | **Auto-Fix** | `zplint fix` | 100% safe fixes by default (`charsmax`), opt-in semantic rewrites via `--unsafe-fixes` |
@@ -264,7 +264,7 @@ zplint lint demo.sma
 ```
 
 ```text
-demo.sma
+/tmp/plugins/demo.sma
   x L6: set_task interval 10 is an integer (warning 213); the bit pattern becomes ~1e-44s (runs every frame) - write 10.0  set_task_int_interval
   x L7: symbol is assigned a value that is never used: "x" (warning 204)  write_only_symbol
   x L8: abort() causes run time error 1 - use log_error() for graceful degradation  abort_call
@@ -341,6 +341,8 @@ zplint fix plugins/                      # apply 100% safe transforms only
 zplint fix --unsafe-fixes plugins/       # also apply semantic ZP rewrites
 ```
 
+<img src=".github/assets/screenshots/fix-and-fmt.png" alt="zplint fix turning sizeof into charsmax, then zplint fmt indenting the same file, with the diff" width="880" />
+
 ### Code Formatter
 
 `zplint fmt` is a conservative line-based formatter: it indents blocks (including braceless single-statement bodies), trims trailing whitespace, collapses runs of blank lines, and sorts contiguous leading `#include` directives (`<amxmodx>` first), while leaving preprocessor directives, block comments, multi-line strings, and `\` line continuations intact.
@@ -351,12 +353,6 @@ zplint fmt --write plugins/              # format files in place
 ```
 
 ### Editor LSP Integration
-
-<div align="center">
-
-<img src=".github/assets/lsp-and-autofix.svg" alt="zplint lsp hover documentation and code actions alongside zplint fix and fmt diff" width="880" />
-
-</div>
 
 Start the built-in Language Server over stdio with `zplint lsp`. It supports:
 
@@ -407,29 +403,15 @@ get_user_msgid("TextMsg")
 
 ### Rule Discovery & Explanations
 
-List all 165 rules or inspect the rationale, compiler error/warning codes, and upstream references for any rule ID:
+List all 171 rules or inspect the rationale, compiler error/warning codes, and upstream references for any rule ID:
 
 ```bash
-zplint rules                             # table of all 165 rules (id, category, severity, description)
+zplint rules                             # table of all 171 rules (id, category, severity, description)
 zplint rules --json                      # machine-readable catalog
 zplint explain set_task_int_interval     # prints docs/KNOWLEDGE.md entry + severity + sources
 ```
 
-Example output of `zplint explain set_task_int_interval`:
-
-```text
-Rule: set_task_int_interval
-Category: correctness
-Severity: error
-Recommended: yes
-
-### 2.4 int literal in Float slot (warning 213) `[rules: set_task_int_interval, pev_float_int]`
-Pawn does NOT convert: the integer bit pattern is reinterpreted as IEEE float.
-`set_task(10, ...)` schedules ~1.4e-44 s (runs every frame). `set_pev(id, pev_health, 100)`
-sets health to ~1.4e-43 (instant death). Float pev fields: health, gravity, maxspeed, speed,
-dmg, takedamage, animtime, framerate, scale, renderamt, frame, fuser1-4.
-Sources: https://forums.alliedmods.net/archive/index.php/t-263844.html · ...
-```
+<img src=".github/assets/screenshots/explain.png" alt="zplint explain set_task_int_interval: category, severity, why it happens and the forum source" width="880" />
 
 ### AMXX Compiler & Disassembler
 
@@ -556,7 +538,7 @@ Single-file runs take ~50 ms cold (`demo.sma`), and legacy Windows-1252 encoded 
 
 ## Rules
 
-`zplint rules` prints all **165 rules** with their category, severity, and short description. **This file is embedded in the binary at compile time** (`include_str!` in `src/rule_meta.rs` and `src/main.rs`) to populate `zplint rules` and fallback descriptions in `zplint explain` — preserve all table rows beginning with ``| `id` `` verbatim.
+`zplint rules` prints all **171 rules** with their category, severity, and short description. **This file is embedded in the binary at compile time** (`include_str!` in `src/rule_meta.rs` and `src/main.rs`) to populate `zplint rules` and fallback descriptions in `zplint explain` — preserve all table rows beginning with ``| `id` `` verbatim.
 
 Severity model:
 - **Errors** flag crash paths, server hangs, or compilation failures and return exit code `1`.
@@ -762,6 +744,66 @@ Documented from compiler internals, crash reports, and API contracts (sources in
 | `get_players_in_loop` | warning | `get_players()`/`get_players_ex()` called inside a loop |
 | `if_equals_true` | warning | Redundant `== true` / `!= false` comparison in condition |
 | `boolean_return` | warning | `if (cond) return true; else return false;` can be simplified to `return cond` |
+
+### AMXX API Table Checks (11)
+
+| Rule | Severity | Description |
+|------|----------|-------------|
+| `api_arity` | error | Native called with too few or too many arguments (error 092 / warning 202) |
+| `api_byref_literal` | error | Literal passed to a by-reference (`&`) parameter, which cannot receive the output |
+| `api_deprecated` | warning | Native marked `#pragma deprecated`, reported with its documented replacement |
+| `api_enum_constant` | error | Constant of the wrong enum, e.g. `CsTeams:` where `CsArmorType:` is expected (warning 213) |
+| `api_forward_signature` | error | Forward declared with more parameters than AMXX passes; the extra ones hold garbage |
+| `api_missing_include` | error | Native used without the `#include` that declares it |
+| `api_tag_float_arg` | error | Float literal passed to an integer parameter: `1.0` is read as 1065353216 |
+| `api_tag_int_arg` | error | Integer literal passed to a `Float:` parameter: `10` is read as ~1e-44 |
+| `api_unknown_const` | error | Constant one typo away from a real one, e.g. `PLUGIN_CONTNIUE` |
+| `api_unknown_native` | error | Function one typo away from a real native, e.g. `get_user_nmae` |
+| `random_num_bound` | error | `random_num(0, sizeof arr)` can return one past the last index; the bound is inclusive (RTE 4) |
+
+### Hooks, Entities & Handles (16)
+
+| Rule | Severity | Description |
+|------|----------|-------------|
+| `ham_recursion` | error | `ExecuteHamB` inside its own hook re-fires it forever (RTE 3); use `ExecuteHam` |
+| `message_recursion` | error | `message_begin` inside the handler of that same message re-enters it; use `emessage_begin` |
+| `kill_in_killed_hook` | error | `Ham_Killed` callback kills a player again and re-enters itself (RTE 3) |
+| `self_recursion` | warning | Function calls itself on a 4096-cell stack (warning 234, RTE 3) |
+| `remove_entity_in_damage_hook` | error | `remove_entity` inside `Ham_TakeDamage`; the next shotgun pellet reads freed memory |
+| `remove_entity_in_callback` | error | `remove_entity` on the entity whose engine callback is running; set `FL_KILLME` instead |
+| `remove_in_ent_loop` | error | `remove_entity` on the cursor of an entity search loop; the next search starts from freed memory |
+| `damage_in_sphere_loop` | error | Damage dealt inside a `FindEntityInSphere` loop; collect the targets first |
+| `ham_attacker_entity` | error | Entity passed as the attacker of `Ham_TakeDamage`/`Ham_Killed`, where the game expects a player |
+| `task_entity_not_validated` | error | Delayed task uses an entity without `pev_valid`; it may be gone by then (RTE 10) |
+| `task_no_remove` | error | Repeating per-player task in a file that never calls `remove_task` |
+| `handle_leak` | error | Local array, trie, forward, file or SQL handle never freed |
+| `handle_use_after_destroy` | error | Handle used after it was destroyed (RTE 10) |
+| `allocstring_hotpath` | error | `EngFunc_AllocString` per frame or in a loop ends in `Hunk_Alloc: failed`; cache it in a static |
+| `tr2_missing_byref` | error | `get_tr2` of a float or vector without the by-reference third argument writes to a random address |
+| `velocity_overwrite_no_add` | warning | `set_pev(id, pev_velocity, ...)` replaces the velocity instead of adding to it |
+
+### Messages, Returns & Commands (8)
+
+| Rule | Severity | Description |
+|------|----------|-------------|
+| `msg_arg_index` | error | `get_msg_arg_*`/`set_msg_arg_*` with an index below 1; message arguments start at 1 (RTE 10) |
+| `write_literal_range` | error | Literal too big for `write_byte`/`write_char`/`write_short`; it is cut on the wire |
+| `sizeof_string_len` | warning | `sizeof buf` as a string length leaves no room for the terminator; use `charsmax(buf)` |
+| `mixed_return` | warning | Function returns a value on some paths and nothing on others (warning 209) |
+| `say_hook_handled` | warning | `say` handler always returns `PLUGIN_HANDLED`, which mutes the chat |
+| `cmd_injection_read_argv` | warning | `read_argv`/`read_args` text sent straight to `client_cmd`/`server_cmd` |
+| `read_file_loop` | warning | `read_file`/`write_file` in a loop reopen the file on every call; use `fopen` |
+| `cs_model_hotpath` | warning | `cs_set_user_model` per frame or in a loop; the module already keeps the model applied |
+
+### Zombie Plague 5.0 Contracts (5)
+
+| Rule | Severity | Description |
+|------|----------|-------------|
+| `zp_class_in_init` | error | `zp_class_*_register` in `plugin_init`; it must run in `plugin_precache` or the server crashes |
+| `zp_infect_pre_handled` | error | Infect/cure `_pre` forward always returns `PLUGIN_HANDLED`, so the round never starts |
+| `zp_id_get_truthy` | warning | `if (zp_*_get_id(...))`: failure is -1 and 0 is a valid id; compare with `!= -1` |
+| `zp_maxhealth_arg_order` | warning | `zp_class_*_get_max_health` takes the player first, then the class |
+| `zp_menu_text_add_outside_select_pre` | warning | `zp_*_menu_text_add` outside the `select_pre` forward is silently dropped |
 
 Note: `callback_not_defined` / `registered_callback_public` cover command/menu/message registrations as well as `register_event`, `register_forward`, `RegisterHam*`, `register_think`, `register_touch`, `register_impulse`, and `register_logevent`; `handle_leak` / `handle_use_after_destroy` track 24 constructor/destructor pairs across array, trie, stack, datapack, tr2, kvd, forward, SQL/DBI, nvault, regex, socket, SMC/INI parser, and JSON handles (globals remain exempt).
 
