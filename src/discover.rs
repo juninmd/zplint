@@ -23,14 +23,14 @@ pub fn resolve_input_files(root: &Path, inputs: &[PathBuf], exclude: &[String]) 
 fn push_sma_files(root: &Path, base: &Path, exclude: &[String], files: &mut Vec<PathBuf>) {
     if !base.exists() { return; }
     if base.is_file() {
-        if base.extension().is_some_and(|e| e == "sma") && !is_excluded(root, base, exclude) {
+        if is_sma(base) && !is_excluded(root, base, exclude) {
             files.push(base.to_path_buf());
         }
         return;
     }
     for entry in walkdir::WalkDir::new(base).into_iter().filter_map(|e| e.ok()) {
         let path = entry.path();
-        if path.extension().is_none_or(|e| e != "sma") { continue; }
+        if !is_sma(path) { continue; }
         if is_excluded(root, path, exclude) { continue; }
         files.push(path.to_path_buf());
     }
@@ -75,7 +75,7 @@ fn git_names(root: &Path, args: &[&str]) -> Vec<PathBuf> {
 fn filter_sma(root: &Path, paths: Vec<PathBuf>, exclude: &[String]) -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> = paths
         .into_iter()
-        .filter(|p| p.extension().is_some_and(|e| e == "sma"))
+        .filter(|p| is_sma(p))
         .filter(|p| !is_excluded(root, p, exclude))
         .collect();
     files.sort();
@@ -83,9 +83,37 @@ fn filter_sma(root: &Path, paths: Vec<PathBuf>, exclude: &[String]) -> Vec<PathB
     files
 }
 
+/// `.SMA` is the same plugin source on Windows, where many old packs come from.
+fn is_sma(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("sma"))
+}
+
 fn is_excluded(root: &Path, path: &Path, exclude: &[String]) -> bool {
-    let rel = path.strip_prefix(root).unwrap_or(path).to_string_lossy().to_string();
-    exclude.iter().any(|e| rel.contains(e))
+    let rel = path.strip_prefix(root).unwrap_or(path).to_string_lossy();
+    exclude.iter().any(|e| matches_exclude(&rel, e))
+}
+
+/// An entry names whole folders or files, never part of a name: `old` skips `old/x.sma` but not
+/// `bold.sma`. `*` stands for any run of characters inside one name, and `/` and `\` are the same.
+fn matches_exclude(rel: &str, entry: &str) -> bool {
+    fn names(s: &str) -> Vec<&str> {
+        s.split(['/', '\\']).filter(|n| !matches!(*n, "" | "." | "**")).collect()
+    }
+    let (path, entry) = (names(rel), names(entry));
+    !entry.is_empty() && path.windows(entry.len()).any(|w| w.iter().zip(&entry).all(|(name, pat)| matches_name(name, pat)))
+}
+
+fn matches_name(name: &str, pattern: &str) -> bool {
+    let Some((head, tail)) = pattern.split_once('*') else {
+        return name == pattern;
+    };
+    let Some(rest) = name.strip_prefix(head) else {
+        return false;
+    };
+    rest.char_indices()
+        .map(|(i, _)| i)
+        .chain([rest.len()])
+        .any(|i| matches_name(&rest[i..], tail))
 }
 
 #[cfg(test)]
@@ -117,6 +145,47 @@ mod tests {
         let files = resolve_input_files(&root, &[PathBuf::from("plugins")], &["00-Old_Archive".to_string()]);
 
         assert!(files.is_empty());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn exclude_matches_whole_names_only() {
+        for (path, entry) in [
+            ("plugins/old/hud.sma", "old"),
+            ("plugins/old.sma", "old.sma"),
+            ("plugins/archive/old/hud.sma", "archive/old"),
+            (r"plugins\archive\old\hud.sma", "archive/old"),
+            ("plugins/archive/old/hud.sma", r"archive\old"),
+            ("plugins/old/hud.sma", "./plugins/old/"),
+            ("plugins/old/hud.sma", "**/old/**"),
+            ("plugins/old_2009/hud.sma", "old_*"),
+            ("plugins/test_ação.sma", "test_*.sma"),
+        ] {
+            assert!(matches_exclude(path, entry), "{entry} should exclude {path}");
+        }
+        for (path, entry) in [
+            ("plugins/bold_hud.sma", "old"),
+            ("golden/hud.sma", "old"),
+            ("plugins/old_hud.sma", "old"),
+            ("archive/new/old/hud.sma", "archive/old"),
+            ("plugins/hud.sma", ""),
+            ("plugins/hud.sma", "**"),
+            ("plugins/latest.sma", "test*"),
+        ] {
+            assert!(!matches_exclude(path, entry), "{entry} should keep {path}");
+        }
+    }
+
+    #[test]
+    fn uppercase_extension_is_a_plugin_too() {
+        let root = std::env::temp_dir().join(format!("zplint_discover_case_{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("HUD.SMA"), "public plugin_init() {}\n").unwrap();
+
+        let from_dir = resolve_input_files(&root, &[PathBuf::from(".")], &[]);
+        let by_name = resolve_input_files(&root, &[PathBuf::from("HUD.SMA")], &[]);
+
+        assert_eq!((from_dir.len(), by_name.len()), (1, 1));
         std::fs::remove_dir_all(root).unwrap();
     }
 

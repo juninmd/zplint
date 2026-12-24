@@ -483,7 +483,8 @@ Place `zplint.toml` in the directory where you run `zplint`. All keys live at th
 # Folders scanned when running `zplint lint` or `zplint watch` with no arguments
 paths = ["addons/amxmodx/scripting"]
 
-# Any path containing one of these substrings is skipped
+# Folders and files to skip, by whole name: "old" skips old/ but not bold.sma.
+# "archive/2009" is a path, "old_*" a wildcard; / works on Windows too
 exclude = ["archive", "disabled"]
 
 [rules]
