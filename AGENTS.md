@@ -62,7 +62,7 @@ cargo check --workspace --all-targets                  # MSRV check (CI, Rust 1.
 3. Implement it in `detectors.rs` (text) or `ast_lint.rs` (AST), with a bad and a good fixture.
 4. Set its category in `rule_meta.rs`. Add it to `WARNING_RULES` in `engine.rs` if it is not a crash.
 5. Add a row to a rule table in `README.md`, and update the counts there. A test in
-   `rule_meta.rs` fails for a rule that is reported but has no description.
+   `main.rs` fails for a rule that is reported but has no description.
 
 Primary references: [core natives](https://www.amxmodx.org/api/amxmodx),
 [messages](https://www.amxmodx.org/api/messages),
