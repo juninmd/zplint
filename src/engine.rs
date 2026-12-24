@@ -346,7 +346,7 @@ pub fn lint_source(filepath: &std::path::Path, raw: &str, config: &RulesConfig) 
                     continue;
                 }
                 let flags = trim_string_literal(&args[5]);
-                if !flags.chars().all(|flag| matches!(flag, 'a' | 'b' | 'c' | 'd')) {
+                if !flags.chars().all(|flag| matches!(flag, 'a'..='d')) {
                     issues.push(iss(lineno, format!("set_task flags \"{}\" contains unsupported flag; valid flags are a/b/c/d", flags), "set_task_flags", false));
                     continue;
                 }

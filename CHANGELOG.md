@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-24
+
+### Features
+
+- **lint:** detecta loop com <= sizeof fora dos limites do array (#59)
+
 ## [0.6.7] - 2026-12-18
 
 ### Bug Fixes

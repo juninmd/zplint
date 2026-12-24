@@ -736,6 +736,79 @@ fn is_boolean(e: &Expr) -> bool {
     }
 }
 
+#[derive(Default)]
+struct Tracker {
+    /// One stack of states per name, so an inner block can shadow an outer one.
+    locals: HashMap<String, Vec<LocalState>>,
+    scopes: Vec<Vec<String>>,
+}
+
+struct LocalState {
+    declared: Span,
+    initialized: bool,
+    reported: bool,
+    dims: usize,
+}
+
+impl Tracker {
+    fn enter(&mut self) {
+        self.scopes.push(Vec::new());
+    }
+
+    fn leave(&mut self) {
+        if let Some(names) = self.scopes.pop() {
+            for name in names {
+                if let Some(stack) = self.locals.get_mut(&name) {
+                    stack.pop();
+                    if stack.is_empty() {
+                        self.locals.remove(&name);
+                    }
+                }
+            }
+        }
+    }
+
+    fn declare(&mut self, name: &str, span: Span, initialized: bool, dims: usize) {
+        self.locals
+            .entry(name.to_string())
+            .or_default()
+            .push(LocalState {
+                declared: span,
+                initialized,
+                reported: false,
+                dims,
+            });
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.push(name.to_string());
+        }
+    }
+
+    fn dims(&self, name: &str) -> Option<usize> {
+        self.locals.get(name)?.last().map(|s| s.dims)
+    }
+
+    fn write(&mut self, name: &str) {
+        if let Some(state) = self.locals.get_mut(name).and_then(|s| s.last_mut()) {
+            state.initialized = true;
+        }
+    }
+
+    fn read(&mut self, name: &str) -> Option<(Span, String)> {
+        let state = self.locals.get_mut(name)?.last_mut()?;
+        if state.initialized || state.reported {
+            return None;
+        }
+        state.reported = true;
+        Some((
+            state.declared,
+            format!(
+                "'{}' is read before it is assigned (warning 210: possible use before initialization) - initialize it at the declaration",
+                name
+            ),
+        ))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::config::RulesConfig;
@@ -900,75 +973,3 @@ mod tests {
     }
 }
 
-#[derive(Default)]
-struct Tracker {
-    /// One stack of states per name, so an inner block can shadow an outer one.
-    locals: HashMap<String, Vec<LocalState>>,
-    scopes: Vec<Vec<String>>,
-}
-
-struct LocalState {
-    declared: Span,
-    initialized: bool,
-    reported: bool,
-    dims: usize,
-}
-
-impl Tracker {
-    fn enter(&mut self) {
-        self.scopes.push(Vec::new());
-    }
-
-    fn leave(&mut self) {
-        if let Some(names) = self.scopes.pop() {
-            for name in names {
-                if let Some(stack) = self.locals.get_mut(&name) {
-                    stack.pop();
-                    if stack.is_empty() {
-                        self.locals.remove(&name);
-                    }
-                }
-            }
-        }
-    }
-
-    fn declare(&mut self, name: &str, span: Span, initialized: bool, dims: usize) {
-        self.locals
-            .entry(name.to_string())
-            .or_default()
-            .push(LocalState {
-                declared: span,
-                initialized,
-                reported: false,
-                dims,
-            });
-        if let Some(scope) = self.scopes.last_mut() {
-            scope.push(name.to_string());
-        }
-    }
-
-    fn dims(&self, name: &str) -> Option<usize> {
-        self.locals.get(name)?.last().map(|s| s.dims)
-    }
-
-    fn write(&mut self, name: &str) {
-        if let Some(state) = self.locals.get_mut(name).and_then(|s| s.last_mut()) {
-            state.initialized = true;
-        }
-    }
-
-    fn read(&mut self, name: &str) -> Option<(Span, String)> {
-        let state = self.locals.get_mut(name)?.last_mut()?;
-        if state.initialized || state.reported {
-            return None;
-        }
-        state.reported = true;
-        Some((
-            state.declared,
-            format!(
-                "'{}' is read before it is assigned (warning 210: possible use before initialization) - initialize it at the declaration",
-                name
-            ),
-        ))
-    }
-}
