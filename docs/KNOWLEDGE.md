@@ -1174,3 +1174,14 @@ Warning.
 Sources: https://biomejs.dev/linter/ ·
 https://wiki.alliedmods.net/Pawn_tutorial
 
+### 11.13 Loop condition with `<= sizeof` over an indexed array `[rule: loop_bound_oob]`
+`sizeof arr` returns the number of cells in `arr`, so the highest valid index is
+`sizeof arr - 1` (equal to `charsmax(arr)` for strings). A loop condition such as
+`for (new i = 0; i <= sizeof arr; i++)` that indexes `arr[i]` runs one iteration past
+the end and raises run time error 4 (array index out of bounds), or silently corrupts
+adjacent memory if bounds checking is off. The AST rule checks `for`, `while` and
+`do ... while` conditions (including the swapped `sizeof arr >= i` form) and only
+reports when the loop body actually indexes that symbol, so count-only loops that
+intentionally run to `sizeof` are not flagged. Error.
+Sources: https://www.amxmodx.org/doc/source/scripting/primer.htm (section 2, "Arrays") ·
+https://wiki.alliedmods.net/Pawn_tutorial
