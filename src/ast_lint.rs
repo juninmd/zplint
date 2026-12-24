@@ -285,6 +285,7 @@ impl Ctx<'_> {
                 self.walk_expr(cond);
                 self.check_equals_true(cond);
                 self.check_array_size_in_loop(cond, None, body);
+                self.check_loop_bound_oob(cond, body);
                 if self.enabled("empty_statement") && matches!(**body, Stmt::Empty(_)) {
                     self.report(
                         span.start,
@@ -303,6 +304,7 @@ impl Ctx<'_> {
                 self.loop_depth -= 1;
                 self.walk_expr(cond);
                 self.check_equals_true(cond);
+                self.check_loop_bound_oob(cond, body);
             }
 
             Stmt::For { init, cond, step, body, .. } => {
@@ -315,6 +317,7 @@ impl Ctx<'_> {
                     self.walk_expr(c);
                     self.check_equals_true(c);
                     self.check_array_size_in_loop(c, step.as_ref(), body);
+                    self.check_loop_bound_oob(c, body);
                 }
                 if let Some(s) = step {
                     self.walk_expr(s);
@@ -445,6 +448,27 @@ impl Ctx<'_> {
         }
     }
 
+    fn check_loop_bound_oob(&mut self, cond: &Expr, body: &Stmt) {
+        if !self.enabled("loop_bound_oob") {
+            return;
+        }
+        let mut bounds = Vec::new();
+        collect_le_sizeof(cond, &mut bounds);
+        for (offset, array_name) in bounds {
+            if !stmt_indexes_symbol(body, &array_name) {
+                continue;
+            }
+            self.report(
+                offset,
+                &format!(
+                    "loop condition uses '<=' with sizeof {}; valid indices end at sizeof({}) - 1, so the last iteration is out of bounds - use '< sizeof {}' or '<= charsmax({})'",
+                    array_name, array_name, array_name, array_name
+                ),
+                "loop_bound_oob",
+            );
+        }
+    }
+
     fn check_array_size_in_loop(&mut self, cond: &Expr, step: Option<&Expr>, body: &Stmt) {
         if !self.enabled("array_size_in_loop") {
             return;
@@ -519,6 +543,96 @@ fn collect_array_size_calls(expr: &Expr, out: &mut Vec<(u32, String)>) {
     }
     for child in children(expr) {
         collect_array_size_calls(child, out);
+    }
+}
+
+fn collect_le_sizeof(expr: &Expr, out: &mut Vec<(u32, String)>) {
+    match &expr.kind {
+        ExprKind::Binary { op: BinOp::Le, rhs, .. } => {
+            if let ExprKind::SizeOf { symbol, span, .. } = &rhs.kind {
+                out.push((span.start, symbol.name.clone()));
+            }
+        }
+        ExprKind::Binary { op: BinOp::Ge, lhs, .. } => {
+            if let ExprKind::SizeOf { symbol, span, .. } = &lhs.kind {
+                out.push((span.start, symbol.name.clone()));
+            }
+        }
+        _ => {}
+    }
+    for child in children(expr) {
+        collect_le_sizeof(child, out);
+    }
+}
+
+fn expr_indexes_symbol(expr: &Expr, name: &str) -> bool {
+    let mut hit = false;
+    if let ExprKind::Index { base, .. } = &expr.kind {
+        let mut current = &**base;
+        loop {
+            match &current.kind {
+                ExprKind::Ident(id) => {
+                    hit = id.name == name;
+                    break;
+                }
+                ExprKind::Index { base: inner, .. } => current = inner,
+                _ => break,
+            }
+        }
+    }
+    hit || children(expr).into_iter().any(|child| expr_indexes_symbol(child, name))
+}
+
+fn stmt_indexes_symbol(stmt: &Stmt, name: &str) -> bool {
+    match stmt {
+        Stmt::Block(b) => b.stmts.iter().any(|s| stmt_indexes_symbol(s, name)),
+        Stmt::If { cond, then_branch, else_branch, .. } => {
+            expr_indexes_symbol(cond, name)
+                || stmt_indexes_symbol(then_branch, name)
+                || else_branch
+                    .as_deref()
+                    .is_some_and(|e| stmt_indexes_symbol(e, name))
+        }
+        Stmt::While { cond, body, .. } | Stmt::DoWhile { body, cond, .. } => {
+            expr_indexes_symbol(cond, name) || stmt_indexes_symbol(body, name)
+        }
+        Stmt::For { init, cond, step, body, .. } => {
+            let init_hit = match init {
+                Some(ForInit::Expr(e)) => expr_indexes_symbol(e, name),
+                Some(ForInit::Decl(v)) => v.declarators.iter().any(|d| {
+                    matches!(
+                        &d.init,
+                        Some(zpc_ast::decl::Init::Expr(e)) if expr_indexes_symbol(e, name)
+                    )
+                }),
+                None => false,
+            };
+            init_hit
+                || cond.as_ref().is_some_and(|c| expr_indexes_symbol(c, name))
+                || step.as_ref().is_some_and(|s| expr_indexes_symbol(s, name))
+                || stmt_indexes_symbol(body, name)
+        }
+        Stmt::Switch { scrutinee, cases, default, .. } => {
+            expr_indexes_symbol(scrutinee, name)
+                || cases.iter().any(|c| stmt_indexes_symbol(&c.body, name))
+                || default
+                    .as_deref()
+                    .is_some_and(|d| stmt_indexes_symbol(d, name))
+        }
+        Stmt::Expr { expr, .. }
+        | Stmt::Return { value: Some(expr), .. }
+        | Stmt::Exit { value: Some(expr), .. }
+        | Stmt::Sleep { value: Some(expr), .. }
+        | Stmt::State { cond: Some(expr), .. } => expr_indexes_symbol(expr, name),
+        Stmt::Var(v) => v.declarators.iter().any(|d| {
+            matches!(
+                &d.init,
+                Some(zpc_ast::decl::Init::Expr(e)) if expr_indexes_symbol(e, name)
+            )
+        }),
+        Stmt::Const(c) => expr_indexes_symbol(&c.value, name),
+        Stmt::Assert { exprs, .. } => exprs.iter().any(|e| expr_indexes_symbol(e, name)),
+        _ => false,
     }
 }
 
@@ -720,6 +834,39 @@ mod tests {
         let issues = crate::engine::lint_file(&p, &RulesConfig::default());
         assert!(issues.iter().any(|i| i.rule_id == "else_paren"));
         std::fs::remove_file(p).unwrap();
+    }
+
+    #[test]
+    fn loop_bound_oob_is_flagged_when_body_indexes_the_array() {
+        let p = write(
+            "loopbound",
+            "new g_values[4]\npublic f() {\n    for (new i = 0; i <= sizeof g_values; i++)\n        g_values[i] = i;\n}\n",
+        );
+        let issues = lint(&p, &std::fs::read_to_string(&p).unwrap(), &RulesConfig::default()).unwrap();
+        assert!(issues.iter().any(|i| i.rule_id == "loop_bound_oob"));
+        std::fs::remove_file(p).unwrap();
+    }
+
+    #[test]
+    fn loop_bound_oob_catches_swapped_comparison_and_while() {
+        let p = write(
+            "loopbound_while",
+            "new g_values[4]\npublic f() {\n    new i = 0;\n    while (sizeof g_values >= i) {\n        g_values[i] = i;\n        i++;\n    }\n}\n",
+        );
+        let issues = lint(&p, &std::fs::read_to_string(&p).unwrap(), &RulesConfig::default()).unwrap();
+        assert!(issues.iter().any(|i| i.rule_id == "loop_bound_oob"));
+        std::fs::remove_file(p).unwrap();
+    }
+
+    #[test]
+    fn loop_bound_oob_accepts_valid_bounds_and_non_indexing_loops() {
+        let safe = write(
+            "loopbound_safe",
+            "new g_values[4]\npublic f() {\n    for (new i = 0; i < sizeof g_values; i++)\n        g_values[i] = i;\n    for (new i = 0; i <= charsmax(g_values); i++)\n        g_values[i] = i;\n    new total = 0;\n    for (new i = 1; i <= sizeof g_values; i++)\n        total += i;\n}\n",
+        );
+        let issues = lint(&safe, &std::fs::read_to_string(&safe).unwrap(), &RulesConfig::default()).unwrap();
+        assert!(!issues.iter().any(|i| i.rule_id == "loop_bound_oob"));
+        std::fs::remove_file(safe).unwrap();
     }
 
     #[test]
