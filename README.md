@@ -386,10 +386,11 @@ Configure the server command as `zplint` with arguments `["lsp"]` for `.sma` / `
 
 ### Watch Mode
 
-Keep `zplint watch` open in a terminal while editing plugins in `paths` (`zplint.toml`). Saving any `.sma` file triggers an instant debounced re-lint:
+Keep `zplint watch` open in a terminal while editing plugins. It lints everything once, then lints a `.sma` file again 300 ms after its last write, however the editor saves it (in place, or a temporary file renamed over the original). New files count too, and `exclude` applies as in `zplint lint`:
 
 ```bash
-zplint watch
+zplint watch                             # watches `paths` from zplint.toml
+zplint watch plugins/ extra/hud.sma      # or the files and folders you name
 ```
 
 ### Inline Suppressions
