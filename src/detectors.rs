@@ -5,6 +5,7 @@ use crate::config::RulesConfig;
 use crate::engine::{enclosing_function_name, extract_call_args, iss};
 use crate::rules::*;
 use regex::Regex;
+use std::cell::LazyCell;
 use std::collections::HashSet;
 use std::sync::LazyLock;
 
@@ -111,6 +112,77 @@ pub(crate) fn sizeof_len_sites(line: &str) -> Vec<(&'static str, String, String)
         }
     }
     out
+}
+
+/// For every line, the parameter list(s) of the function that line belongs to. Conditional
+/// branches (`#if`/`#else`) restart from the same brace depth, so two alternative headers that
+/// share one closing brace do not leave the rest of the file "inside" the first function.
+pub(crate) fn enclosing_param_lists(lines: &[&str], esc: char) -> Vec<String> {
+    let mut out = Vec::with_capacity(lines.len());
+    let mut branches: Vec<i32> = Vec::new();
+    let (mut braces, mut parens) = (0i32, 0i32);
+    let mut header = String::new();
+    for line in lines {
+        let san = sanitize_line(line, esc).0;
+        let directive = san.trim_start();
+        if directive.starts_with('#') {
+            if directive.starts_with("#if") {
+                branches.push(braces);
+            } else if directive.starts_with("#else") {
+                braces = branches.last().copied().unwrap_or(braces);
+            } else if directive.starts_with("#endif") {
+                branches.pop();
+            }
+            out.push(header.clone());
+            continue;
+        }
+        if braces == 0 && parens == 0 && RE_DECL_KEYWORD.is_match(&san) {
+            header.clear();
+        }
+        let mut seen = header.clone();
+        for c in san.chars() {
+            match c {
+                '{' => braces += 1,
+                '}' => {
+                    braces = (braces - 1).max(0);
+                    if braces == 0 { header.clear(); }
+                }
+                _ if braces > 0 => {}
+                '(' => parens += 1,
+                ')' => {
+                    parens = (parens - 1).max(0);
+                    // Keeps the last parameter of one list apart from the next list.
+                    header.push(',');
+                    seen.push(',');
+                }
+                ';' if parens == 0 => header.clear(),
+                _ if parens > 0 => {
+                    header.push(c);
+                    seen.push(c);
+                }
+                _ => {}
+            }
+        }
+        if parens > 0 {
+            header.push(' ');
+        }
+        out.push(seen);
+    }
+    out
+}
+
+/// True when `params` declares `name[]`. Pawn cannot know the size of such an array: `sizeof` is
+/// 0 inside the function, so `charsmax(name)` is -1 and must never be offered as the length.
+pub(crate) fn is_unsized_param(params: &str, name: &str) -> bool {
+    params.split(',').any(|p| {
+        let p = p.split('=').next().unwrap_or("").trim_end();
+        let Some(p) = p.strip_suffix(']').and_then(|p| p.trim_end().strip_suffix('[')) else {
+            return false;
+        };
+        let p = p.trim_end();
+        p.strip_suffix(name)
+            .is_some_and(|rest| !rest.ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_'))
+    })
 }
 
 /// Names of functions in this file whose own body validates an entity. Plugins routinely wrap
@@ -952,6 +1024,9 @@ static RE_RANDOM_NUM_BOUND: LazyLock<Regex> = LazyLock::new(|| {
 // A whole function definition line: optional storage class, optional return tag, name,
 // parameter list, and nothing but an opening brace after it. Keyword-led lines (`if (...)`,
 // `while (...)`) are excluded by the caller.
+static RE_DECL_KEYWORD: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^\s*(?:public|stock|static|native|forward)\b").unwrap()
+});
 static RE_FUNC_HEADER: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^\s*(?:(?:public|stock|static|forward)\s+)*(?:[A-Za-z_]\w*:)?([A-Za-z_]\w*)\s*\([^;()]*\)\s*\{?\s*$").unwrap()
 });
@@ -1207,6 +1282,7 @@ pub fn run(raw_clean: &str, lines: &[&str], config: &RulesConfig, issues: &mut V
         }
     }
 
+    let param_lists = LazyCell::new(|| enclosing_param_lists(lines, esc));
     let publics = find_publics(raw_clean);
     let mut function_names: Vec<String> = publics.iter().map(|n| n.to_string()).collect();
     function_names.extend(find_nonpublics(raw_clean, &publics));
@@ -2085,8 +2161,15 @@ pub fn run(raw_clean: &str, lines: &[&str], config: &RulesConfig, issues: &mut V
         // `sizeof buf` as a max-chars length is one cell too many: set_amxstring writes up to
         // `max` characters AND a terminator, so the write runs one cell past the array.
         if config.enabled("sizeof_string_len") {
-            for (native, buf, sizeof_text) in sizeof_len_sites(line) {
-                issues.push(iss(lineno, format!("{}() writes up to '{}' characters plus a terminator, so sizeof overruns {} by one cell - string.inc's contract is charsmax({})", native, sizeof_text, buf, buf), "sizeof_string_len", true));
+            let sites = sizeof_len_sites(line);
+            // `zplint fix` rewrites the first site of a line, so one unsized buffer blocks them all.
+            let fixable = !sites.iter().any(|(_, buf, _)| is_unsized_param(&param_lists[i], buf));
+            for (native, buf, sizeof_text) in sites {
+                if is_unsized_param(&param_lists[i], &buf) {
+                    issues.push(iss(lineno, format!("{}() gets '{}' as its length, but '{}[]' is a parameter of unknown size, so that is 0 - pass the buffer length to the function as another parameter", native, sizeof_text, buf), "sizeof_string_len", false));
+                    continue;
+                }
+                issues.push(iss(lineno, format!("{}() writes up to '{}' characters plus a terminator, so sizeof overruns {} by one cell - string.inc's contract is charsmax({})", native, sizeof_text, buf, buf), "sizeof_string_len", fixable));
             }
         }
 
@@ -3626,6 +3709,20 @@ mod tests {
             "public f() {\n\tnew p = get_cvar_pointer(\"sv_gravity\");\n\tif (p && get_pcvar_num(p)) return 1;\n\treturn 0;\n}\n",
         );
         assert!(!ok_cond.contains(&"cvar_pointer_null"));
+    }
+
+    #[test]
+    fn param_lists_follow_the_enclosing_function() {
+        use super::{enclosing_param_lists, is_unsized_param};
+        let src = "new g_tag[] = \"x\"\nforward ready(const who[])\nstock a(id,\n\tname[] = \"\",\n\tlen)\n{\n\tif (id) { len++ }\n\tuse(name)\n}\n#if defined X\nstock b(out[]) {\n#else\nstock b(out[32]) {\n#endif\n}\npublic c(id)\n{\n\tuse(id)\n}\nstock d(id, tag[]) { use(tag) }\n";
+        let lines: Vec<&str> = src.lines().collect();
+        let params = enclosing_param_lists(&lines, '^');
+        assert!(is_unsized_param(&params[7], "name"));
+        assert!(!is_unsized_param(&params[7], "ame"));
+        assert!(!is_unsized_param(&params[7], "who"));
+        let c = lines.iter().position(|l| l.contains("use(id)")).unwrap();
+        assert_eq!(params[c], "id,");
+        assert!(is_unsized_param(params.last().unwrap(), "tag"));
     }
 
     #[test]

@@ -145,6 +145,28 @@ mod tests {
     }
 
     #[test]
+    fn fix_leaves_an_unsized_array_parameter_alone() {
+        let dir = std::env::temp_dir().join(format!("zplint_fix_unsized_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.sma");
+        // `sizeof` of a `name[]` parameter is 0, so charsmax(name) would pass -1 as the length.
+        let unsized_params = "stock load_name(id, name[])\n{\n\tget_user_name(id, name, 32)\n}\nstock load_ip(id,\n\tip[])\n{\n\tget_user_ip(id, ip, sizeof(ip))\n}\n";
+        let sized = "public show(id)\n{\n\tnew name[33]\n\tget_user_name(id, name, 32)\n}\n";
+        std::fs::write(&file, format!("{unsized_params}{sized}")).unwrap();
+
+        assert_eq!(auto_fix(&file, &Config::default(), false, false).unwrap(), 1);
+
+        let fixed = std::fs::read_to_string(&file).unwrap();
+        assert_eq!(fixed, format!("{unsized_params}{}", sized.replace(", 32)", ", charsmax(name))")));
+        let reported = crate::engine::lint_file(&file, &Config::default().rules);
+        for rule in ["buffer_size", "sizeof_string_len"] {
+            let hit = reported.iter().find(|i| i.rule_id == rule).expect(rule);
+            assert!(!hit.fix.is_some(), "{rule} must not be offered as a fix");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn rejoin_keeps_lf_files_lf() {
         let lines = vec!["a".to_string(), "b".to_string()];
         assert_eq!(rejoin("a\nb\n", &lines), "a\nb\n");
