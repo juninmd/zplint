@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-25
+
+### Bug Fixes
+
+- **cli:** fail instead of reporting success when nothing was checked (#58)
+
 ## [0.7.1] - 2026-12-25
 
 ### Bug Fixes
