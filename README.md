@@ -277,6 +277,7 @@ x 4 issue(s) (3 error(s), 1 warning(s))
 **Exit-code behavior & strict CI mode:**
 
 - By default (`zplint lint`), **errors** return exit code `1`; **warnings** report cleanly without failing the command.
+- A path that does not exist, an unknown rule in `--only`/`--skip` or a file that cannot be read returns exit code `2`, so a typo never looks like a clean run.
 - Pass `--error-on-warnings` (or use `zplint ci`, which also disables ANSI color and skips auto-update) to fail on warnings too:
 
 ```bash
@@ -382,10 +383,11 @@ Configure the server command as `zplint` with arguments `["lsp"]` for `.sma` / `
 
 ### Watch Mode
 
-Keep `zplint watch` open in a terminal while editing plugins in `paths` (`zplint.toml`). Saving any `.sma` file triggers an instant debounced re-lint:
+Keep `zplint watch` open in a terminal while editing plugins. It lints everything once, then lints a `.sma` file again 300 ms after its last write, however the editor saves it (in place, or a temporary file renamed over the original). New files count too, and `exclude` applies as in `zplint lint`:
 
 ```bash
-zplint watch
+zplint watch                             # watches `paths` from zplint.toml
+zplint watch plugins/ extra/hud.sma      # or the files and folders you name
 ```
 
 ### Inline Suppressions

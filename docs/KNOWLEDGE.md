@@ -746,6 +746,10 @@ count, a table length) is not a length bug, and the cell-count natives (`ArrayGe
 Auto-fixable: the rewrite to `charsmax(buf)` is applied by `zplint fix` when the sizeof text
 occurs once on the line. Reported as a **warning**: 1240 sites in the 542-file corpus (legacy
 style), 0 in the official plugins.
+**Not** auto-fixable when the buffer is an unsized parameter (`stock f(id, name[])`): Pawn has no
+size for it, `sizeof name` is 0 and `charsmax(name)` would hand the native a length of -1. The
+function needs the length as one more parameter, which only the author can add. `buffer_size`
+follows the same rule.
 Sources: https://github.com/alliedmodders/amxmodx/blob/master/plugins/include/string.inc ·
 https://github.com/alliedmodders/amxmodx/blob/master/amxmodx/string.cpp
 

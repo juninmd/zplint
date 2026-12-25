@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-25
+
+### Bug Fixes
+
+- **cli:** fail instead of reporting success when nothing was checked (#58)
+
+## [0.7.1] - 2026-12-25
+
+### Bug Fixes
+
+- **watch:** lint the last save, honor exclude and accept paths (#61)
+
 ## [0.7.0] - 2026-12-24
 
 ### Features

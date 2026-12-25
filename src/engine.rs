@@ -1,6 +1,7 @@
 use crate::config::RulesConfig;
 use crate::rules::*;
 use regex::Regex;
+use std::cell::LazyCell;
 use std::sync::LazyLock;
 
 static RE_MSG_ONE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"message_begin\(\s*MSG_ONE[^,]*,\s*[^,]+,\s*[^,]+,\s*(\w+)\s*\)").unwrap());
@@ -135,6 +136,7 @@ pub fn lint_source(filepath: &std::path::Path, raw: &str, config: &RulesConfig) 
         .map(|l| strip_line_comment(l, esc))
         .collect::<Vec<_>>()
         .join("\n");
+    let param_lists = LazyCell::new(|| crate::detectors::enclosing_param_lists(&lines_clean, esc));
     let mut issues = ast_issues;
     // Track message_begin nesting for rule: nested_message
     let mut _msg_begin_lineno: usize = 0;
@@ -296,7 +298,10 @@ pub fn lint_source(filepath: &std::path::Path, raw: &str, config: &RulesConfig) 
 
         if config.buffer_size && let Some(caps) = RE_BUFFER.captures(stripped) {
             let bufsize: usize = caps.get(3).unwrap().as_str().parse().unwrap_or(64);
-            if bufsize < 64 {
+            let buf = caps.get(2).unwrap().as_str();
+            if bufsize < 64 && crate::detectors::is_unsized_param(&param_lists[i], buf) {
+                issues.push(iss(lineno, format!("{} writes up to {} characters into '{}[]', a parameter of unknown size - pass the buffer length to the function as another parameter", caps.get(1).unwrap().as_str(), bufsize, buf), "buffer_size", false));
+            } else if bufsize < 64 {
                 issues.push(iss(lineno, format!("{} uses hardcoded buffer size {} (prefer charsmax({}) over hardcoded {})", caps.get(1).unwrap().as_str(), bufsize, caps.get(2).unwrap().as_str(), bufsize), "buffer_size", true));
             }
         }

@@ -1,5 +1,5 @@
 use crate::config::Config;
-use crate::engine::{decode_source, encode_source, lint_file};
+use crate::engine::{decode_source, encode_source, lint_source};
 use std::path::Path;
 
 /// Errors when the fixed file cannot be read back or written, so the caller does not report it as fixed.
@@ -9,14 +9,15 @@ pub fn auto_fix(
     unsafe_fixes: bool,
     _use_color: bool,
 ) -> std::io::Result<i32> {
-    let issues = lint_file(filepath, &config.rules);
+    // Read first: an unreadable file has no issues to report and would pass as "nothing to fix".
+    let (raw, utf8) = decode_source(std::fs::read(filepath)?);
+    let issues = lint_source(filepath, &raw, &config.rules);
     let fixable: Vec<_> = issues
         .iter()
         .filter(|i| i.fix.is_safe() || (unsafe_fixes && i.fix == crate::rules::FixSafety::Unsafe))
         .collect();
     if fixable.is_empty() { return Ok(0); }
 
-    let (raw, utf8) = decode_source(std::fs::read(filepath)?);
     let mut lines: Vec<String> = raw.lines().map(|l| l.to_string()).collect();
     let mut fixes = 0i32;
 
@@ -141,6 +142,28 @@ mod tests {
         #[allow(clippy::permissions_set_readonly_false)]
         perms.set_readonly(false);
         std::fs::set_permissions(&file, perms).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn fix_leaves_an_unsized_array_parameter_alone() {
+        let dir = std::env::temp_dir().join(format!("zplint_fix_unsized_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.sma");
+        // `sizeof` of a `name[]` parameter is 0, so charsmax(name) would pass -1 as the length.
+        let unsized_params = "stock load_name(id, name[])\n{\n\tget_user_name(id, name, 32)\n}\nstock load_ip(id,\n\tip[])\n{\n\tget_user_ip(id, ip, sizeof(ip))\n}\n";
+        let sized = "public show(id)\n{\n\tnew name[33]\n\tget_user_name(id, name, 32)\n}\n";
+        std::fs::write(&file, format!("{unsized_params}{sized}")).unwrap();
+
+        assert_eq!(auto_fix(&file, &Config::default(), false, false).unwrap(), 1);
+
+        let fixed = std::fs::read_to_string(&file).unwrap();
+        assert_eq!(fixed, format!("{unsized_params}{}", sized.replace(", 32)", ", charsmax(name))")));
+        let reported = crate::engine::lint_file(&file, &Config::default().rules);
+        for rule in ["buffer_size", "sizeof_string_len"] {
+            let hit = reported.iter().find(|i| i.rule_id == rule).expect(rule);
+            assert!(!hit.fix.is_some(), "{rule} must not be offered as a fix");
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 
