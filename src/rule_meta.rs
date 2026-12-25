@@ -185,6 +185,31 @@ pub fn all_rule_ids() -> Vec<String> {
     ids
 }
 
+/// Emitted by `detectors.rs` but still without a README/KNOWLEDGE entry.
+const UNDOCUMENTED_RULE_IDS: &[&str] = &[
+    "damage_in_sphere_loop",
+    "ham_attacker_entity",
+    "remove_entity_in_callback",
+    "remove_in_ent_loop",
+    "tr2_missing_byref",
+];
+
+/// `--only`/`--skip` values that select nothing: neither a rule id, a category, `all` nor
+/// `recommended`.
+pub fn unknown_selectors(selectors: &[String]) -> Vec<&str> {
+    let ids = if selectors.is_empty() { Vec::new() } else { all_rule_ids() };
+    selectors
+        .iter()
+        .map(String::as_str)
+        .filter(|s| {
+            !matches!(*s, "all" | "recommended")
+                && Category::from_str(s).is_none()
+                && !UNDOCUMENTED_RULE_IDS.contains(s)
+                && !ids.iter().any(|id| id == s)
+        })
+        .collect()
+}
+
 /// A README table's short description for `id`, if present.
 pub fn description(id: &str) -> Option<String> {
     for line in include_str!("../README.md").lines() {
@@ -221,4 +246,30 @@ fn is_rule_id(s: &str) -> bool {
         && s.bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
         && s.contains('_')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_rule_the_engine_emits_can_be_selected() {
+        let re = regex::Regex::new(r#"enabled\("(\w+)"\)|, "([a-z0-9]+_\w+)", (?:true|false)\)"#).unwrap();
+        let sources = [
+            include_str!("api_check.rs"),
+            include_str!("ast_lint.rs"),
+            include_str!("detectors.rs"),
+            include_str!("engine.rs"),
+            include_str!("sema_lint.rs"),
+        ];
+        let mut emitted: Vec<String> = Vec::new();
+        for src in sources {
+            let code = src.split("mod tests").next().unwrap();
+            emitted.extend(re.captures_iter(code).map(|c| {
+                c.get(1).or_else(|| c.get(2)).unwrap().as_str().to_string()
+            }));
+        }
+        assert!(emitted.len() > 150, "the scan found only {} ids", emitted.len());
+        assert_eq!(unknown_selectors(&emitted), Vec::<&str>::new());
+    }
 }

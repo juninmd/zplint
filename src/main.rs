@@ -187,6 +187,38 @@ fn should_auto_update(cli: &Cli) -> bool {
     }
 }
 
+/// A mistyped path or rule id would otherwise select nothing and report success.
+fn check_arguments(root: &std::path::Path, cli: &Cli) -> Result<(), String> {
+    let files = match &cli.command {
+        None => &cli.files,
+        Some(
+            Command::Lint { files, .. }
+            | Command::Ci { files, .. }
+            | Command::Fmt { files, .. }
+            | Command::Fix { files, .. }
+            | Command::AstCompare { files },
+        ) => files,
+        _ => return Ok(()),
+    };
+    if let Some(path) = discover::missing_inputs(root, files).first() {
+        return Err(format!("path not found: {}", path.display()));
+    }
+    if let Some(Command::Lint { only, skip, .. } | Command::Ci { only, skip, .. }) = &cli.command {
+        for (flag, selectors) in [("--only", only), ("--skip", skip)] {
+            if let Some(rule) = rule_meta::unknown_selectors(selectors).first() {
+                let hints = suggest_rules(rule);
+                let hint = if hints.is_empty() {
+                    "run `zplint rules` to list every id".to_string()
+                } else {
+                    format!("did you mean {}?", hints.join(", "))
+                };
+                return Err(format!("unknown rule '{rule}' in {flag}; {hint}"));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn main() {
     let cli = Cli::parse();
     let root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
@@ -203,6 +235,11 @@ fn main() {
             }
         }
     };
+
+    if let Err(msg) = check_arguments(&root, &cli) {
+        eprintln!("error: {msg}");
+        std::process::exit(2);
+    }
 
     if should_auto_update(&cli) {
         self_update::maybe_auto_update(&cfg.update);
@@ -350,13 +387,15 @@ fn run_lint(root: &std::path::Path, cfg: &config::Config, files: Vec<PathBuf>, o
     }
 
     let start = Instant::now();
-    use rayon::prelude::*;
-    let results: Vec<_> = sma_files.par_iter()
-        .map(|f| {
-            let issues = engine::lint_file(f, &cfg.rules);
-            (f.clone(), issues)
-        })
-        .collect();
+    use rayon::{iter::Either, prelude::*};
+    let (results, unreadable): (Vec<_>, Vec<_>) =
+        sma_files.par_iter().partition_map(|f| match std::fs::read(f) {
+            Ok(bytes) => {
+                let source = engine::decode_source(bytes).0;
+                Either::Left((f.clone(), engine::lint_source(f, &source, &cfg.rules)))
+            }
+            Err(e) => Either::Right(format!("could not read {}: {e}", f.display())),
+        });
     let elapsed = start.elapsed();
 
     let output_opts = output::OutputOptions {
@@ -365,7 +404,16 @@ fn run_lint(root: &std::path::Path, cfg: &config::Config, files: Vec<PathBuf>, o
         error_on_warnings: opts.error_on_warnings,
         reporter: opts.reporter,
     };
-    let exit_code = output::print_results(&results, elapsed, &output_opts);
+    // Nothing could be read: "No issues" above the error would contradict it.
+    let mut exit_code = if results.is_empty() && opts.reporter == output::Reporter::Default {
+        0
+    } else {
+        output::print_results(&results, elapsed, &output_opts)
+    };
+    for msg in &unreadable {
+        eprintln!("error: {msg}");
+        exit_code = 2;
+    }
     std::process::exit(exit_code);
 }
 

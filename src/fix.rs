@@ -1,5 +1,5 @@
 use crate::config::Config;
-use crate::engine::{decode_source, encode_source, lint_file};
+use crate::engine::{decode_source, encode_source, lint_source};
 use std::path::Path;
 
 /// Errors when the fixed file cannot be read back or written, so the caller does not report it as fixed.
@@ -9,14 +9,15 @@ pub fn auto_fix(
     unsafe_fixes: bool,
     _use_color: bool,
 ) -> std::io::Result<i32> {
-    let issues = lint_file(filepath, &config.rules);
+    // Read first: an unreadable file has no issues to report and would pass as "nothing to fix".
+    let (raw, utf8) = decode_source(std::fs::read(filepath)?);
+    let issues = lint_source(filepath, &raw, &config.rules);
     let fixable: Vec<_> = issues
         .iter()
         .filter(|i| i.fix.is_safe() || (unsafe_fixes && i.fix == crate::rules::FixSafety::Unsafe))
         .collect();
     if fixable.is_empty() { return Ok(0); }
 
-    let (raw, utf8) = decode_source(std::fs::read(filepath)?);
     let mut lines: Vec<String> = raw.lines().map(|l| l.to_string()).collect();
     let mut fixes = 0i32;
 
