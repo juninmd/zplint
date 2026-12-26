@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.4] - 2026-12-26
+
+### Bug Fixes
+
+- **lsp:** lint only the latest text and format the whole file (#62)
+
 ## [0.7.3] - 2026-12-26
 
 ### Bug Fixes
