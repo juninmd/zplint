@@ -14,7 +14,7 @@
     <rect x="20" y="20" width="44" height="44" rx="10" fill="#064e3b"/>
     <path d="M42 29 L53 34 V43 C53 50 48 55 42 58 C36 55 31 50 31 43 V34 Z" fill="none" stroke="#34d399" stroke-width="2.4" stroke-linejoin="round"/>
     <path d="M37 43 L40.5 46.5 L47.5 39.5" fill="none" stroke="#34d399" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
-    <text x="80" y="40" fill="#f8fafc" font-family="'DejaVu Sans', sans-serif" font-size="19" font-weight="700">Static &amp; AST Linter (165)</text>
+    <text x="80" y="40" fill="#f8fafc" font-family="'DejaVu Sans', sans-serif" font-size="19" font-weight="700">Static &amp; AST Linter (171)</text>
     <text x="80" y="61" fill="#6ee7b7" font-family="'DejaVu Sans Mono', monospace" font-size="13">zplint lint · zplint ci</text>
     <text x="20" y="102" fill="#cbd5e1" font-family="'DejaVu Sans', sans-serif" font-size="15">Detects HLDS crashes, tag mismatches,</text>
     <text x="20" y="124" fill="#cbd5e1" font-family="'DejaVu Sans', sans-serif" font-size="15">handle leaks, ZP5.0 bugs, SQLi, and</text>

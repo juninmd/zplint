@@ -652,4 +652,27 @@ mod explain_tests {
             assert_eq!(explain(&id), 0, "{id}");
         }
     }
+
+    #[test]
+    fn every_rule_has_a_description() {
+        let missing: Vec<_> = rule_meta::all_rule_ids().into_iter().filter(|id| rule_meta::description(id).is_none_or(|d| d.is_empty())).collect();
+        assert!(missing.is_empty(), "no row in the README rule tables: {missing:?}");
+    }
+
+    /// A finding whose id is not in the catalog cannot be explained or looked up.
+    #[test]
+    fn every_reported_id_is_in_the_catalog() {
+        let known = rule_meta::all_rule_ids();
+        let mut reported = 0;
+        for source in [include_str!("detectors.rs"), include_str!("engine.rs"), include_str!("api_check.rs")] {
+            for at in [", false)", ", true)"].iter().flat_map(|end| source.match_indices(end)).map(|(at, _)| at) {
+                let Some(id) = source[..at].strip_suffix('"').and_then(|s| s.rsplit('"').next()) else { continue };
+                if rule_meta::is_rule_id(id) {
+                    reported += 1;
+                    assert!(known.iter().any(|k| k == id), "{id} is reported but not documented");
+                }
+            }
+        }
+        assert!(reported > 100, "the pattern no longer finds the reports: {reported}");
+    }
 }
