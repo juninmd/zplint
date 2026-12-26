@@ -115,6 +115,16 @@ pub fn format_source(src: &str) -> String {
     text
 }
 
+/// `format_source` with the line endings the source already uses.
+pub fn format_keeping_eol(src: &str) -> String {
+    let formatted = format_source(src);
+    if src.contains("\r\n") {
+        formatted.replace('\n', "\r\n")
+    } else {
+        formatted
+    }
+}
+
 /// Sort the leading `#include` block: `<amxmodx>` first, then alphabetical.
 /// Only a contiguous block at the top of the file is touched.
 fn sort_leading_includes(lines: &mut Vec<String>) {
@@ -427,13 +437,7 @@ pub fn run(root: &Path, cfg: &Config, files: Vec<PathBuf>, check: bool, write: b
                 continue;
             }
         };
-        let eol = if src.contains("\r\n") { "\r\n" } else { "\n" };
-        let formatted = format_source(&src);
-        let formatted = if eol == "\r\n" {
-            formatted.replace('\n', "\r\n")
-        } else {
-            formatted
-        };
+        let formatted = format_keeping_eol(&src);
         if formatted == src {
             continue;
         }
