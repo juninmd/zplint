@@ -1240,18 +1240,128 @@ fn split_top_level(s: &str, sep: char) -> Vec<&str> {
     out
 }
 
-pub fn run(raw_clean: &str, lines: &[&str], config: &RulesConfig, issues: &mut Vec<crate::rules::LintIssue>) {
+/// Matches `SQL_(?:PrepareQuery|ThreadQuery)\([^;]*\b{dest}\b` without compiling a regex.
+fn has_sql_sink(body: &str, dest: &str) -> bool {
+    for needle in ["SQL_PrepareQuery(", "SQL_ThreadQuery("] {
+        let mut from = 0;
+        while let Some(rel) = body[from..].find(needle) {
+            let start = from + rel + needle.len();
+            let stmt_end = body[start..].find(';').map_or(body.len(), |p| start + p);
+            if contains_ident(&body[start..stmt_end], dest) {
+                return true;
+            }
+            from = start;
+        }
+    }
+    false
+}
+
+/// Matches `=[^=;\n]*\b{var}\b` without compiling a regex.
+fn is_assigned_out(body_sq: &str, var: &str) -> bool {
+    let bytes = body_sq.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'=' && bytes.get(i + 1) != Some(&b'=') {
+            let start = i + 1;
+            let end = body_sq[start..].find(['=', ';', '\n']).map_or(body_sq.len(), |p| start + p);
+            if contains_ident(&body_sq[start..end], var) {
+                return true;
+            }
+            i = end;
+        } else {
+            i += 1;
+        }
+    }
+    false
+}
+
+/// Matches `[(,]\s*{var}\s*[,)]` without compiling a regex.
+fn has_handle_arg_use(line: &str, var: &str) -> bool {
+    let mut from = 0;
+    while let Some(rel) = line[from..].find(var) {
+        let start = from + rel;
+        let end = start + var.len();
+        let prev = line[..start].trim_end().as_bytes().last().copied();
+        let next = line[end..].trim_start().as_bytes().first().copied();
+        if matches!(prev, Some(b'(' | b',')) && matches!(next, Some(b',' | b')')) {
+            return true;
+        }
+        from = end;
+    }
+    false
+}
+
+/// Matches `\b{var}\s*=[^=]` without compiling a regex.
+fn has_handle_reassign(line: &str, var: &str) -> bool {
+    let is_word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut from = 0;
+    while let Some(rel) = line[from..].find(var) {
+        let start = from + rel;
+        let end = start + var.len();
+        let before = line[..start].chars().next_back();
+        if !before.is_some_and(is_word) {
+            let after = line[end..].trim_start();
+            if let Some(rest) = after.strip_prefix('=') && !rest.starts_with('=') {
+                return true;
+            }
+        }
+        from = end;
+    }
+    false
+}
+
+/// Matches `\b{name}\[\s*(?:id|player)\s*\]` without compiling a regex.
+fn has_player_index_use(hay: &str, name: &str) -> bool {
+    let is_word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut from = 0;
+    while let Some(rel) = hay[from..].find(name) {
+        let start = from + rel;
+        let end = start + name.len();
+        let before = hay[..start].chars().next_back();
+        if !before.is_some_and(is_word)
+            && let Some(after_bracket) = hay[end..].strip_prefix('[')
+            && let Some(close) = after_bracket.find(']')
+        {
+            let idx = after_bracket[..close].trim();
+            if idx == "id" || idx == "player" {
+                return true;
+            }
+        }
+        from = end;
+    }
+    false
+}
+
+/// Matches `\bpublic\s+{cb}\s*\(` without compiling a regex.
+fn is_public_def_line(line: &str, cb: &str) -> bool {
+    let is_word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut from = 0;
+    while let Some(rel) = line[from..].find("public") {
+        let start = from + rel;
+        let end = start + "public".len();
+        let before = line[..start].chars().next_back();
+        if !before.is_some_and(is_word) {
+            let rest = &line[end..];
+            if rest.starts_with(char::is_whitespace)
+                && let Some(after_cb) = rest.trim_start().strip_prefix(cb)
+                && after_cb.trim_start().starts_with('(')
+            {
+                return true;
+            }
+        }
+        from = end;
+    }
+    false
+}
+
+static RE_PCVAR_DEREF: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\b(?:(?:get|set|bind)_pcvar_\w+|hook_cvar_change)\s*\(\s*([A-Za-z_]\w*)\b").unwrap()
+});
+
+pub fn run(raw_clean: &str, raw_nc: &str, lines: &[&str], config: &RulesConfig, issues: &mut Vec<crate::rules::LintIssue>) {
     let esc = if raw_clean.contains(r"#pragma ctrlchar '\'") { '\\' } else { '^' };
     let sanitized: Vec<(String, bool)> = lines.iter().map(|l| sanitize_line(l, esc)).collect();
-    // Same lines with `//` comments removed but string literals kept. Callback
-    // registrations live in quoted strings, so they cannot use `sanitized`
-    // (which blanks the strings) and must not use `raw_clean` (which still
-    // contains commented-out examples).
-    let raw_nc = lines
-        .iter()
-        .map(|l| strip_line_comment(l, esc))
-        .collect::<Vec<_>>()
-        .join("\n");
+    // Same lines with `//` comments removed but string literals kept (computed once in engine.rs).
     let raw_lines: Vec<&str> = raw_nc.lines().collect();
 
     // Shared context: brace depth per line, loop membership, function names.
@@ -1808,11 +1918,7 @@ pub fn run(raw_clean: &str, lines: &[&str], config: &RulesConfig, issues: &mut V
             } else if let Some(caps) = RE_FORMAT_SQL.captures(raw_line) {
                 let dest = caps.get(1).unwrap().as_str();
                 let body = &body_sq;
-                let sink = Regex::new(&format!(
-                    r"SQL_(?:PrepareQuery|ThreadQuery)\([^;]*\b{}\b",
-                    regex::escape(dest)
-                ))
-                .is_ok_and(|re| re.is_match(body));
+                let sink = has_sql_sink(body, dest);
                 let user_arg = extract_call_args(san, "format")
                     .first()
                     .is_some_and(|args| {
@@ -1972,8 +2078,7 @@ pub fn run(raw_clean: &str, lines: &[&str], config: &RulesConfig, issues: &mut V
                 || body_sq.contains("ZP_CLASS_NOT_AVAILABLE") || body_sq.contains("ZP_CLASS_DONT_SHOW");
             // referencing the param at all (cost lookup, comparison, ...) counts as filtering;
             // the bug is ignoring it entirely (manager plugins legitimately apply to all items)
-            let refs = Regex::new(&format!(r"\b{}\b", regex::escape(param)))
-                .map(|re| re.find_iter(&body).count()).unwrap_or(2);
+            let refs = count_ident(&body, param);
             if restrictive && refs < 2 {
                 issues.push(iss(lineno, format!("select_pre returns a restrictive ZP_* without ever using '{}' - the max across plugins wins, this blocks/hides EVERY item/class server-wide", param), "zp_select_pre_filter", false));
             }
@@ -2030,8 +2135,7 @@ pub fn run(raw_clean: &str, lines: &[&str], config: &RulesConfig, issues: &mut V
             // ownership leaves this function and the destroy belongs elsewhere.
             // Ownership leaves the function on `return h`, when `h` is passed to
             // another call, and when it is stored in a global/array (`g = h`).
-            let assigned_out = Regex::new(&format!(r"=[^=;\n]*\b{}\b", regex::escape(var)))
-                .is_ok_and(|re| re.is_match(&body_sq));
+            let assigned_out = is_assigned_out(&body_sq, var);
             let escapes = body_sq.contains(&format!("return{}", var))
                 || body_sq.contains(&format!(",{})", var))
                 || body_sq.contains(&format!(",{},", var))
@@ -2075,8 +2179,10 @@ pub fn run(raw_clean: &str, lines: &[&str], config: &RulesConfig, issues: &mut V
                     // SQL failure branches (`if (sql == Empty_Handle)`) commonly
                     // fall back to a file without freeing the handles; treat the
                     // whole failure path as intentional rather than a leak.
-                    let prefix = squash(&lines[..j].join("\n"));
-                    if prefix.contains("==Empty_Handle") || prefix.contains("==INVALID_HANDLE") {
+                    if lines[..j].iter().any(|l| {
+                        let s = squash(l);
+                        s.contains("==Empty_Handle") || s.contains("==INVALID_HANDLE")
+                    }) {
                         continue;
                     }
                     issues.push(iss(
@@ -2095,8 +2201,6 @@ pub fn run(raw_clean: &str, lines: &[&str], config: &RulesConfig, issues: &mut V
         // the same function hits handle 0 -> run time error 10 (native error).
         if config.enabled("handle_use_after_destroy") && let Some(caps) = RE_HANDLE_DESTROY.captures(san) {
             let var = caps.get(2).unwrap().as_str();
-            let re_use = Regex::new(&format!(r"[(,]\s*{}\s*[,)]", regex::escape(var))).unwrap();
-            let re_reassign = Regex::new(&format!(r"\b{}\s*=[^=]", regex::escape(var))).unwrap();
             // Walk the rest of the enclosing function (depth returns to 0 at its closing brace).
             // Only straight-line code counts: a use at a DIFFERENT brace depth, or after a
             // case/default/else, is on another control-flow path (the ubiquitous safe idiom is
@@ -2109,9 +2213,9 @@ pub fn run(raw_clean: &str, lines: &[&str], config: &RulesConfig, issues: &mut V
                 // control left this path before the use (`menu_destroy(m); return`, then another
                 // branch that legitimately still owns its own handle)
                 if lt.starts_with("return") && depth_before[j] <= depth_before[i] { break; }
-                if re_reassign.is_match(later) { break; }
+                if has_handle_reassign(later, var) { break; }
                 if depth_before[j] != depth_before[i] { continue; }
-                if re_use.is_match(later) {
+                if has_handle_arg_use(later, var) {
                     issues.push(iss(j + 1, format!("'{}' is used after {}({}) freed it on line {} - the handle is 0/dangling here (run time error 10: native error)", var, caps.get(1).unwrap().as_str(), var, lineno), "handle_use_after_destroy", false));
                     break;
                 }
@@ -2225,11 +2329,9 @@ pub fn run(raw_clean: &str, lines: &[&str], config: &RulesConfig, issues: &mut V
             if san_trim.starts_with("new ") || !globals.contains(var) {
                 let body = enclosing_body(lines, i);
                 let body_sq = squash(&body);
-                let derefs = Regex::new(&format!(
-                    r"\b(?:(?:get|set|bind)_pcvar_\w+|hook_cvar_change)\s*\(\s*{}\b",
-                    regex::escape(var)
-                ))
-                .is_ok_and(|re| re.is_match(&body));
+                let derefs = RE_PCVAR_DEREF
+                    .captures_iter(&body)
+                    .any(|c| c.get(1).is_some_and(|m| m.as_str() == var));
                 if derefs {
                     let flat = body_sq.replace('\n', "");
                     let checked = [
@@ -2433,8 +2535,7 @@ pub fn run(raw_clean: &str, lines: &[&str], config: &RulesConfig, issues: &mut V
 
     if config.enabled("player_array_32") {
         for (decl_line, name) in &player32 {
-            let re_use = Regex::new(&format!(r"\b{}\[\s*(?:id|player)\s*\]", regex::escape(name))).unwrap();
-            if re_use.is_match(raw_clean) {
+            if has_player_index_use(raw_clean, name) {
                 issues.push(iss(*decl_line, format!("'{}[32]' is indexed by a player id (1..32) - slot 32 overflows on a full server (run time error 4); declare [33] / [MAX_PLAYERS + 1]", name), "player_array_32", false));
             }
         }
@@ -2468,18 +2569,19 @@ pub fn run(raw_clean: &str, lines: &[&str], config: &RulesConfig, issues: &mut V
         // register_touch / register_impulse / register_logevent are the other
         // registration families; the callback is the quoted string in a
         // family-specific position, captured by RE_CALLBACK_MORE.
+        let raw_nc_sq = LazyCell::new(|| squash(raw_nc));
         let more = RE_CALLBACK_MORE
             .iter()
-            .flat_map(|re| re.captures_iter(&raw_nc));
+            .flat_map(|re| re.captures_iter(raw_nc));
         for caps in RE_CALLBACK_STR
-            .captures_iter(&raw_nc)
+            .captures_iter(raw_nc)
             .chain(more)
         {
             let cb = caps.get(2).unwrap().as_str();
             if function_names.iter().any(|f| f == cb) { continue; }
             // RegisterHam/register_event string args can be event/class names, not callbacks;
             // only flag identifiers that look like function names and are truly absent.
-            if !squash(&raw_nc).contains(&format!("{}(", cb)) {
+            if !raw_nc_sq.contains(&format!("{}(", cb)) {
                 let native = caps.get(1).unwrap().as_str();
                 let lineno = raw_nc[..caps.get(0).unwrap().start()].matches('\n').count() + 1;
                 issues.push(iss(lineno, format!("{} callback \"{}\" has no function definition in this file - plugin fails at load with 'function not found'", native, cb), "callback_not_defined", false));
@@ -2492,7 +2594,7 @@ pub fn run(raw_clean: &str, lines: &[&str], config: &RulesConfig, issues: &mut V
     // unless that is the desired functionality." A handler that returns
     // PLUGIN_CONTINUE lets legacy show_menu handlers act on the same key press.
     if config.enabled("menu_handler_handled") {
-        for caps in RE_MENU_CREATE_HANDLER.captures_iter(&raw_nc) {
+        for caps in RE_MENU_CREATE_HANDLER.captures_iter(raw_nc) {
             let cb = caps.get(1).unwrap().as_str();
             let body = find_function_body_in(lines, cb);
             if body.is_empty() || body.contains("PLUGIN_HANDLED") { continue; }
@@ -2637,11 +2739,9 @@ pub fn run(raw_clean: &str, lines: &[&str], config: &RulesConfig, issues: &mut V
                 let body_sq = squash(&body);
                 if RE_BOOL_FLAG_SET.captures_iter(&body_sq).any(|c| {
                     let flag = c.get(1).unwrap().as_str();
-                    Regex::new(&format!(r"\b{}\b", regex::escape(flag))).is_ok_and(|re| {
-                        body.lines().any(|l| {
-                            let t = l.trim_start();
-                            (t.starts_with("if") || t.starts_with("while")) && re.is_match(t)
-                        })
+                    body.lines().any(|l| {
+                        let t = l.trim_start();
+                        (t.starts_with("if") || t.starts_with("while")) && contains_ident(t, flag)
                     })
                 }) { continue; }
                 issues.push(iss(i + 1, format!("ExecuteHamB({}) inside \"{}\", which is itself the {} hook - it re-fires this same callback forever (run time error 3: stack error); use ExecuteHam() (no hooks), SetHamParam* to change arguments, or Disable/EnableHamForward around the call", ham, func, ham), "ham_recursion", false));
@@ -2686,7 +2786,7 @@ pub fn run(raw_clean: &str, lines: &[&str], config: &RulesConfig, issues: &mut V
                 continue;
             }
             if before >= 1 && let Some((name, _)) = &current
-                && Regex::new(&format!(r"\b{}\s*\(", regex::escape(name))).is_ok_and(|re| re.is_match(san)) {
+                && contains_call(san, name) {
                 issues.push(iss(i + 1, format!("\"{}\" calls itself (warning 234) - the AMX stack is 4096 cells and every level costs a frame plus its locals, so a data-driven depth ends in run time error 3 (stack error); rewrite as a loop", name), "self_recursion", false));
                 current = None;
             }
@@ -2742,8 +2842,7 @@ pub fn run(raw_clean: &str, lines: &[&str], config: &RulesConfig, issues: &mut V
             if body.is_empty() { continue; }
             if !RE_ENTITY_FIELD_ACCESS.is_match(&body) || RE_ENTITY_VALIDITY_GUARD.is_match(&body) { continue; }
             // guarded through a local wrapper (`if (!Valid(ent)) return`)
-            if validators.iter().any(|v| Regex::new(&format!(r"\b{}\s*\(", regex::escape(v)))
-                .is_ok_and(|re| re.is_match(&body))) { continue; }
+            if validators.iter().any(|v| contains_call(&body, v)) { continue; }
             let lineno = raw_clean[..caps.get(0).unwrap().start()].matches('\n').count() + 1;
             issues.push(iss(lineno, format!("the task callback \"{}\" reads/writes entity fields but never checks pev_valid() - '{}' can be freed before the task fires (remove_entity, round restart, another plugin), and the delayed call then hits \"[FAKEMETA] Invalid entity\" (run time error 10)", cb, taskid), "task_entity_not_validated", false));
         }
@@ -2804,8 +2903,7 @@ pub fn run(raw_clean: &str, lines: &[&str], config: &RulesConfig, issues: &mut V
             let Some((_, types)) = HAM_WHICH_PARAM_TYPES.iter().find(|(name, _)| *name == ham) else { continue };
             let body = find_function_body_in(lines, cb);
             if body.is_empty() { continue; }
-            let cb_def_re = Regex::new(&format!(r"\bpublic\s+{}\s*\(", regex::escape(cb))).unwrap();
-            let cb_start = lines.iter().position(|ln| cb_def_re.is_match(ln));
+            let cb_start = lines.iter().position(|ln| is_public_def_line(ln, cb));
             for pcaps in RE_SET_HAM_PARAM.captures_iter(&body) {
                 let setter_family = if &pcaps[1] == "Float" { EfType::F } else { EfType::I };
                 let Ok(which) = pcaps[2].parse::<usize>() else { continue };

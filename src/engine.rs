@@ -133,7 +133,7 @@ pub fn lint_source(filepath: &std::path::Path, raw: &str, config: &RulesConfig) 
     let esc = if raw_clean.contains(r"#pragma ctrlchar '\'") { '\\' } else { '^' };
     let raw_nc = lines_clean
         .iter()
-        .map(|l| strip_line_comment(l, esc))
+        .map(|l| strip_line_comment_slice(l, esc))
         .collect::<Vec<_>>()
         .join("\n");
     let param_lists = LazyCell::new(|| crate::detectors::enclosing_param_lists(&lines_clean, esc));
@@ -517,9 +517,13 @@ pub fn lint_source(filepath: &std::path::Path, raw: &str, config: &RulesConfig) 
     }
 
     // --- Existing post-pass rules ---
+    let publics_clean = LazyCell::new(|| find_publics(&raw_clean));
+    let nonpublics_clean = LazyCell::new(|| find_nonpublics(&raw_clean, &publics_clean));
+    let publics_nc = LazyCell::new(|| find_publics(&raw_nc));
+    let nonpublics_nc = LazyCell::new(|| find_nonpublics(&raw_nc, &publics_nc));
+
     if config.set_task_public {
-        let publics = find_publics(&raw_clean);
-        let nonpublics = find_nonpublics(&raw_clean, &publics);
+        let nonpublics = &*nonpublics_clean;
         for caps in RE_SET_TASK.captures_iter(&raw_clean) {
             let cb = caps.get(2).unwrap().as_str().to_string();
             let lineno = raw_clean[..caps.get(0).unwrap().start()].matches('\n').count() + 1;
@@ -532,8 +536,7 @@ pub fn lint_source(filepath: &std::path::Path, raw: &str, config: &RulesConfig) 
     }
 
     if config.registered_callback_public {
-        let publics = find_publics(&raw_nc);
-        let nonpublics = find_nonpublics(&raw_nc, &publics);
+        let nonpublics = &*nonpublics_nc;
         let more = crate::detectors::RE_CALLBACK_MORE
             .iter()
             .flat_map(|re| re.captures_iter(&raw_nc));
@@ -559,9 +562,8 @@ pub fn lint_source(filepath: &std::path::Path, raw: &str, config: &RulesConfig) 
     }
 
     if config.menu_handler_destroy {
-        let publics = find_publics(&raw_nc);
-        let mut function_names: Vec<String> = publics.iter().map(|name| name.to_string()).collect();
-        function_names.extend(find_nonpublics(&raw_nc, &publics));
+        let mut function_names: Vec<String> = publics_nc.iter().map(|name| name.to_string()).collect();
+        function_names.extend(nonpublics_nc.iter().cloned());
         for caps in RE_CALLBACK_ARG2.captures_iter(&raw_nc) {
             if caps.get(1).unwrap().as_str() != "menu_create" {
                 continue;
@@ -601,9 +603,8 @@ pub fn lint_source(filepath: &std::path::Path, raw: &str, config: &RulesConfig) 
     }
 
     if config.message_hook_scope {
-        let publics = find_publics(&raw_clean);
-        let mut function_names: Vec<String> = publics.iter().map(|name| name.to_string()).collect();
-        function_names.extend(find_nonpublics(&raw_clean, &publics));
+        let mut function_names: Vec<String> = publics_clean.iter().map(|name| name.to_string()).collect();
+        function_names.extend(nonpublics_clean.iter().cloned());
         let message_cbs: Vec<String> = RE_CALLBACK_ARG2
             .captures_iter(&raw_nc)
             .filter(|caps| caps.get(1).unwrap().as_str() == "register_message")
@@ -624,14 +625,15 @@ pub fn lint_source(filepath: &std::path::Path, raw: &str, config: &RulesConfig) 
         }
     }
 
-    crate::detectors::run(&raw_clean, &lines_clean, config, &mut issues);
+    crate::detectors::run(&raw_clean, &raw_nc, &lines_clean, config, &mut issues);
     crate::api_check::run(&raw_clean, &lines_clean, config, &mut issues);
 
     if config.zp_items_register_check {
+        let raw_sq = LazyCell::new(|| squash(&raw_clean));
         for caps in RE_ITEMS_REG.captures_iter(&raw_clean) {
             let gvar = caps.get(1).unwrap().as_str().to_string();
             let lineno = raw_clean[..caps.get(0).unwrap().start()].matches('\n').count() + 1;
-            let raw_sq = squash(&raw_clean);
+            let raw_sq = &*raw_sq;
             if !raw_sq.contains(&format!("{}==-1", gvar))
                 && !raw_sq.contains(&format!("{}<=-1", gvar))
                 && !raw_sq.contains(&format!("{}<0", gvar))
