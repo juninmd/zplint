@@ -240,7 +240,7 @@ pub fn severity(id: &str) -> &'static str {
     }
 }
 
-fn is_rule_id(s: &str) -> bool {
+pub fn is_rule_id(s: &str) -> bool {
     !s.is_empty()
         && s.len() >= 4
         && s.bytes()

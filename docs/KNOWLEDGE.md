@@ -436,6 +436,28 @@ idiom and are intentionally not flagged.
 Confirmed in this repo: zp50_atmospheric_headcrabs (shoot headcrab → freeze), and latent in
 zp50_extra_headcrab / zp50_class_overlord.
 
+### 3.9 Entities freed or misused while the engine still holds them
+- `[rule: remove_entity_in_callback]` `remove_entity(ent)` on the entity whose own engine
+  callback (think, touch, spawn, killed, ...) is running frees an edict that the engine still
+  dereferences after the callback returns. Set `FL_KILLME`: the engine removes it at the end
+  of the frame.
+- `[rule: remove_in_ent_loop]` the entity iterators (`find_ent_by_class`,
+  `FindEntityByString`, ...) use the entity itself as the cursor of the next search. Removing
+  it inside the loop hands a dead edict back to the engine on the next turn. Set `FL_KILLME`.
+- `[rule: damage_in_sphere_loop]` `ExecuteHamB(Ham_TakeDamage/Ham_Killed)` inside a
+  `FindEntityInSphere` loop: a lethal hit can end the round, other plugins then delete
+  entities, and the iterator walks freed memory. Collect the targets first and apply the
+  damage after the loop; only the innermost loop counts, so that rewrite is not flagged.
+- `[rule: ham_attacker_entity]` the game DLL casts the attacker of `Ham_TakeDamage` /
+  `Ham_Killed` to a player on the death path. An entity there makes it read player fields out
+  of non-player memory. Pass the owning player, or 0 for the world, and keep the entity as
+  the inflictor.
+- `[rule: tr2_missing_byref]` `get_tr2(h, TR_flFraction)` (also `TR_vecEndPos`,
+  `TR_vecPlaneNormal`, `TR_flPlaneDist`) without the third argument. Fakemeta reads
+  `params[3]` without checking the count (`set_tr2` does check), takes whatever follows the
+  parameter array as an address and writes to it: segfault in `get_tr2`. Pass a variable:
+  `get_tr2(h, TR_flFraction, fraction)`.
+
 ---
 
 ## 4. Engine / HLDS Pitfalls
