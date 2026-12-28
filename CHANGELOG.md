@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.6] - 2026-12-28
+
+### Performance
+
+- **lint:** cut 300-file lint time by 45% and fix macOS watch test (#65)
+
 ## [0.7.5] - 2026-12-27
 
 ### Bug Fixes
