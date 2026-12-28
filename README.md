@@ -536,8 +536,9 @@ Measured locally with the release build (`rayon` parallel execution) across two 
 |---|---|---|---|---|
 | **Official `alliedmodders/amxmodx`** (excl. `testsuite`) | 48 `.sma` | **0 errors**, 123 warnings | **1.14 s** (~24 ms/file) | **48/48** compile cleanly; **33/48** (68.8%) clean AST parse, **0** AST/regex divergences |
 | **40 GitHub AMXX & Zombie Plague packs** (ZP 4.3/5.0/Special/ReZP, Deathrun, ReDM, JailBreak, CTF, KZ, ChatAdditions, PugMod) | 1,013 `.sma` | **0 panics**; 2,117 errors, 5,889 warnings, 1,210 auto-fixable (297 files clean) | **46.5 s** (~46 ms/file, including massive multi-thousand-line total conversions) | Uncovered and eliminated Pawn state-function & shared enum `duplicate_global` false positives (verified 0 remaining) |
+| **Synthetic AMXX/ZP stress corpus** (300 `.sma`, ~200 lines each) | 300 `.sma` | 3,600 issues (1,200 errors, 2,400 warnings) | **313 ms** self-reported (**322 ms** median wall; ~1.1 ms/file) | Improved from 570 ms (569 ms median) after removing runtime regex compiles & duplicate scans (#65) |
 
-Single-file runs take ~50 ms cold (`demo.sma`), and legacy Windows-1252 encoded `.sma` scripts are decoded without skipping lines.
+Single-file runs take ~50 ms cold (`demo.sma`), the stripped Linux release binary is **8.8 MB**, and legacy Windows-1252 encoded `.sma` scripts are decoded without skipping lines.
 
 ## Rules
 
