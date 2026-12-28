@@ -118,9 +118,10 @@ pub fn start_watch(root: &Path, cfg: &Config, inputs: &[PathBuf]) -> i32 {
 }
 
 /// Everything that can leave new content under a path. Reading a file is an event too, and the
-/// linter reads every file it reports on.
+/// linter reads every file it reports on. Atomic saves by rename report `Remove` on the replaced
+/// inode under kqueue (macOS); genuinely deleted files are filtered out by `resolve_input_files`.
 fn is_write(kind: &EventKind) -> bool {
-    !matches!(kind, EventKind::Access(_) | EventKind::Remove(_))
+    !matches!(kind, EventKind::Access(_))
 }
 
 #[cfg(test)]
