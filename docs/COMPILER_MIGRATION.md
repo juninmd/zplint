@@ -35,9 +35,8 @@ com forks SA-MP (warnings 235-240). Substituir o amxxpc só faz sentido depois d
 - ⚠️ **Atenção**: `libpc300` **não** é 100% zlib (ver as duas linhas novas na tabela). Conferir
   o cabeçalho de cada arquivo individualmente, nunca presumir pela pasta.
 - **Bloqueador de compliance**: nada de copiar trechos do amxxpc.cpp (GPL) para o zpc.
-- 🔓 **Em aberto (decisão do dono)**: o zplint não tem `LICENSE` nem `license` no `Cargo.toml`.
-  A zlib é compatível com qualquer escolha (MIT/Apache/GPL/proprietária) — detalhes e
-  consequências em `docs/LICENSING.md` §5.
+- ✅ `LICENSE` (raiz) e `license = "Apache-2.0"` no `Cargo.toml` — compatível com a
+  licença zlib do núcleo portado; detalhes e consequências em `docs/LICENSING.md` §5.
 
 ## 2. Oráculo diferencial (construir ANTES de portar — passo #1 de derisk)
 

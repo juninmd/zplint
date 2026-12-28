@@ -88,7 +88,7 @@ cargo publish -p zpc-diag
 > **A single-crate `--dry-run` of a dependent crate cannot pass before its dependencies are on
 > crates.io.** `cargo publish -p zpc-codegen --dry-run` fails today with
 > `no matching package named 'zpc-asm' found — location searched: crates.io index`, because in
-> isolation Cargo resolves `zpc-asm = "0.3.0"` from the registry only. This is expected, not a
+> isolation Cargo resolves `zpc-asm = "<version>"` from the registry only. This is expected, not a
 > misconfiguration. Use `cargo publish --workspace --dry-run` (or `cargo package --workspace
 > --no-verify`) for pre-flight validation, and if you do fall back to per-crate publishing, run
 > it for real in dependency order rather than dry-running the later crates first.
