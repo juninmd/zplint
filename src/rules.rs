@@ -70,42 +70,47 @@ pub static DANGEROUS_FORWARDS: &[(&str, &str)] = &[
 /// intact. `esc` is the file's escape character (`^` by default, `\` after
 /// `#pragma ctrlchar`). Used by rules that must see quoted callback names but
 /// must not match registration calls that are commented out.
-pub fn strip_line_comment(line: &str, esc: char) -> String {
-    let mut out = String::with_capacity(line.len());
-    let mut chars = line.chars().peekable();
+pub fn strip_line_comment_slice(line: &str, esc: char) -> &str {
+    if !line.contains("//") {
+        return line;
+    }
+    let mut chars = line.char_indices().peekable();
     let mut in_str = false;
     let mut in_char = false;
-    while let Some(c) = chars.next() {
+    while let Some((idx, c)) = chars.next() {
         if in_str {
-            out.push(c);
             if c == esc {
-                if let Some(n) = chars.next() { out.push(n); }
+                chars.next();
             } else if c == '"' {
                 in_str = false;
             }
             continue;
         }
         if in_char {
-            out.push(c);
             if c == esc {
-                if let Some(n) = chars.next() { out.push(n); }
+                chars.next();
             } else if c == '\'' {
                 in_char = false;
             }
             continue;
         }
-        if c == '"' { in_str = true; out.push(c); continue; }
-        if c == '\'' { in_char = true; out.push(c); continue; }
-        if c == '/' && chars.peek() == Some(&'/') { break; }
-        out.push(c);
+        if c == '"' { in_str = true; continue; }
+        if c == '\'' { in_char = true; continue; }
+        if c == '/' && chars.peek().is_some_and(|&(_, n)| n == '/') {
+            return &line[..idx];
+        }
     }
-    out
+    line
 }
 
 /// Remove spaces/tabs so guard checks match regardless of formatting style
 /// (`fclose( fp )` vs `fclose(fp)`). Newlines are kept.
 pub fn squash(s: &str) -> String {
-    s.chars().filter(|c| *c != ' ' && *c != '\t').collect()
+    let mut out = String::with_capacity(s.len());
+    for part in s.split([' ', '\t']) {
+        out.push_str(part);
+    }
+    out
 }
 
 /// Check if `var` is guarded in `scope` using fast string matching (no regex).
@@ -169,6 +174,46 @@ pub(crate) fn contains_ident(hay: &str, ident: &str) -> bool {
     false
 }
 
+/// Count occurrences of `ident` as a whole identifier (`\bident\b`).
+pub(crate) fn count_ident(hay: &str, ident: &str) -> usize {
+    if ident.is_empty() {
+        return 0;
+    }
+    let is_word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut count = 0;
+    let mut from = 0;
+    while let Some(rel) = hay[from..].find(ident) {
+        let start = from + rel;
+        let end = start + ident.len();
+        let before = hay[..start].chars().next_back();
+        let after = hay[end..].chars().next();
+        if !before.is_some_and(is_word) && !after.is_some_and(is_word) {
+            count += 1;
+        }
+        from = end;
+    }
+    count
+}
+
+/// True if `hay` calls `ident` (`\bident\s*\(`).
+pub(crate) fn contains_call(hay: &str, ident: &str) -> bool {
+    if ident.is_empty() {
+        return false;
+    }
+    let is_word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut from = 0;
+    while let Some(rel) = hay[from..].find(ident) {
+        let start = from + rel;
+        let end = start + ident.len();
+        let before = hay[..start].chars().next_back();
+        if !before.is_some_and(is_word) && hay[end..].trim_start().starts_with('(') {
+            return true;
+        }
+        from = end;
+    }
+    false
+}
+
 pub fn enclosing_body(lines: &[&str], idx: usize) -> String {
     let mut start = 0;
     for j in (0..=idx).rev() {
@@ -204,8 +249,6 @@ static RE_PUBLIC_DEF: LazyLock<Regex> =
 static RE_NONPUBLIC_DEF: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?m)^(?:(?:stock|static)\s+)*(?:[A-Za-z_]\w*:)?([A-Za-z_]\w*)\s*\([^;{]*\)\s*(?:\{)?\s*$").unwrap()
 });
-static RE_PUBLIC_CALL_HEAD: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\bpublic\s+([A-Za-z_]\w*)\s*\(").unwrap());
 
 pub fn find_publics(raw: &str) -> Vec<&str> {
     RE_PUBLIC_DEF.captures_iter(raw).map(|c| c.get(1).unwrap().as_str()).collect()
@@ -224,9 +267,11 @@ pub fn find_nonpublics(raw: &str, publics: &[&str]) -> Vec<String> {
 
 pub fn find_function_body_in(lines: &[&str], name: &str) -> String {
     for (i, ln) in lines.iter().enumerate() {
-        if RE_PUBLIC_CALL_HEAD
-            .captures(ln)
-            .is_some_and(|c| c.get(1).is_some_and(|m| m.as_str() == name))
+        if ln.contains("public")
+            && ln.contains(name)
+            && RE_PUBLIC_DEF
+                .captures(ln)
+                .is_some_and(|c| c.get(1).is_some_and(|m| m.as_str() == name))
         {
             return enclosing_body(lines, i);
         }

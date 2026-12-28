@@ -52,20 +52,25 @@ fn rejoin(raw: &str, lines: &[String]) -> String {
 }
 
 fn apply_fix(line: &str, issue: &crate::rules::LintIssue) -> Option<String> {
-    let re_line = regex::Regex::new(r"^(\s*)if\s*\(\s*(\w+)\s*\)\s*(\{)?\s*$").unwrap();
-    if (issue.rule_id == "zp_gamemode_if" || issue.rule_id == "zp_class_if")
-        && let Some(caps) = re_line.captures(line) {
-        let brace = if caps.get(3).is_some() { " {" } else { "" };
-        return Some(format!(
-            "{}if ({} > 0){}",
-            caps.get(1).unwrap().as_str(),
-            caps.get(2).unwrap().as_str(),
-            brace
-        ));
+    if issue.rule_id == "zp_gamemode_if" || issue.rule_id == "zp_class_if" {
+        static RE_LINE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+            regex::Regex::new(r"^(\s*)if\s*\(\s*(\w+)\s*\)\s*(\{)?\s*$").unwrap()
+        });
+        if let Some(caps) = RE_LINE.captures(line) {
+            let brace = if caps.get(3).is_some() { " {" } else { "" };
+            return Some(format!(
+                "{}if ({} > 0){}",
+                caps.get(1).unwrap().as_str(),
+                caps.get(2).unwrap().as_str(),
+                brace
+            ));
+        }
     }
     if issue.rule_id == "buffer_size" {
-        let re = regex::Regex::new(r"\b(get_user_name|get_user_authid|get_user_ip|get_user_team)\s*\(([^,]+),\s*(\w+),\s*(\d+)").unwrap();
-        if let Some(caps) = re.captures(line) {
+        static RE_BUF: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+            regex::Regex::new(r"\b(get_user_name|get_user_authid|get_user_ip|get_user_team)\s*\(([^,]+),\s*(\w+),\s*(\d+)").unwrap()
+        });
+        if let Some(caps) = RE_BUF.captures(line) {
             let native = caps.get(1).unwrap().as_str();
             let id_var = caps.get(2).unwrap().as_str().trim();
             let buf_var = caps.get(3).unwrap().as_str().trim();
