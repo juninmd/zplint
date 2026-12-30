@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.7] - 2026-12-30
+
+### Bug Fixes
+
+- harden self-update, reporters, fix/fmt CLI, and pre-filter engine regexes (#68)
+
 ## [0.7.6] - 2026-12-28
 
 ### Performance
