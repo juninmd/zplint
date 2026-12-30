@@ -77,8 +77,8 @@ enum Command {
     /// Format .sma files (indentation, include order, whitespace)
     Fmt {
         files: Vec<PathBuf>,
-        /// Only check; exit 1 when a file would change
-        #[arg(long)]
+        /// Only check; exit 1 when a file would change (default behavior)
+        #[arg(long, conflicts_with = "write")]
         check: bool,
         /// Write the formatted result
         #[arg(long)]

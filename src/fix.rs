@@ -22,7 +22,7 @@ pub fn auto_fix(
     let mut fixes = 0i32;
 
     for iss in fixable.iter().rev() {
-        let idx = iss.lineno - 1;
+        let Some(idx) = iss.lineno.checked_sub(1) else { continue; };
         if idx >= lines.len() { continue; }
         let line = &lines[idx];
         let new = apply_fix(line, iss);
@@ -35,9 +35,37 @@ pub fn auto_fix(
     if fixes > 0 {
         let fixed = rejoin(&raw, &lines);
         // A Windows-1252 plugin goes back byte for byte; re-encoding it as UTF-8 would garble its accents.
-        std::fs::write(filepath, encode_source(&fixed, utf8))?;
+        write_atomic(filepath, &encode_source(&fixed, utf8))?;
     }
     Ok(fixes)
+}
+
+fn write_atomic(filepath: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let perms = std::fs::metadata(filepath)?.permissions();
+    if perms.readonly() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "file is read-only",
+        ));
+    }
+    let file_name = filepath
+        .file_name()
+        .map(|n| format!("{}.zplint-tmp", n.to_string_lossy()))
+        .unwrap_or_else(|| "zplint-tmp".to_string());
+    let tmp = filepath.with_file_name(file_name);
+    let write_res = (|| {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+        drop(f);
+        let _ = std::fs::set_permissions(&tmp, perms);
+        std::fs::rename(&tmp, filepath)
+    })();
+    if write_res.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    write_res
 }
 
 /// Joins edited lines with the file's own line ending and keeps its final newline, so a fix on a
@@ -177,5 +205,18 @@ mod tests {
         let lines = vec!["a".to_string(), "b".to_string()];
         assert_eq!(rejoin("a\nb\n", &lines), "a\nb\n");
         assert_eq!(rejoin("a\nb", &lines), "a\nb");
+    }
+
+    #[test]
+    fn write_atomic_replaces_file_without_leaving_temp() {
+        let dir = std::env::temp_dir().join(format!("zplint_fix_atomic_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.sma");
+        std::fs::write(&file, b"old").unwrap();
+        write_atomic(&file, b"new").unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"new");
+        assert!(!dir.join("a.sma.zplint-tmp").exists());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

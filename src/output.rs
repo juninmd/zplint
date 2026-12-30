@@ -193,9 +193,13 @@ fn print_json(
 
 fn print_github(results: &[(std::path::PathBuf, Vec<LintIssue>)], limit: usize) {
     let mut shown = 0usize;
+    let mut hidden = 0usize;
     for (path, issues) in results {
         for iss in issues {
-            if shown >= limit { return; }
+            if shown >= limit {
+                hidden += 1;
+                continue;
+            }
             shown += 1;
             let level = if iss.severity == Severity::Error { "error" } else { "warning" };
             println!(
@@ -206,6 +210,9 @@ fn print_github(results: &[(std::path::PathBuf, Vec<LintIssue>)], limit: usize) 
                 gh_escape(&iss.message)
             );
         }
+    }
+    if hidden > 0 {
+        println!("::notice::... {hidden} diagnostic(s) hidden by --max-diagnostics");
     }
 }
 
@@ -218,12 +225,18 @@ fn gh_escape(s: &str) -> String {
 }
 
 fn print_sarif(results: &[(std::path::PathBuf, Vec<LintIssue>)], limit: usize) {
+    println!("{}", render_sarif(results, limit));
+}
+
+fn render_sarif(results: &[(std::path::PathBuf, Vec<LintIssue>)], limit: usize) -> String {
     let mut results_json = Vec::new();
+    let mut seen_rules = std::collections::BTreeMap::new();
     let mut shown = 0usize;
     for (path, issues) in results {
         for iss in issues {
             if shown >= limit { break; }
             shown += 1;
+            seen_rules.entry(iss.rule_id).or_insert(iss.severity);
             results_json.push(serde_json::json!({
                 "ruleId": iss.rule_id,
                 "level": if iss.severity == Severity::Error { "error" } else { "warning" },
@@ -236,16 +249,39 @@ fn print_sarif(results: &[(std::path::PathBuf, Vec<LintIssue>)], limit: usize) {
                 }]
             }));
         }
+        if shown >= limit { break; }
     }
+    let rules_json: Vec<serde_json::Value> = seen_rules
+        .into_iter()
+        .map(|(id, sev)| {
+            let desc = crate::rule_meta::description(id).unwrap_or_else(|| id.to_string());
+            serde_json::json!({
+                "id": id,
+                "shortDescription": { "text": desc },
+                "defaultConfiguration": {
+                    "level": if sev == Severity::Error { "error" } else { "warning" }
+                },
+                "properties": {
+                    "category": crate::rule_meta::category(id).as_str()
+                }
+            })
+        })
+        .collect();
     let sarif = serde_json::json!({
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
         "version": "2.1.0",
         "runs": [{
-            "tool": { "driver": { "name": "zplint", "version": env!("CARGO_PKG_VERSION") } },
+            "tool": {
+                "driver": {
+                    "name": "zplint",
+                    "version": env!("CARGO_PKG_VERSION"),
+                    "rules": rules_json
+                }
+            },
             "results": results_json
         }]
     });
-    println!("{}", serde_json::to_string_pretty(&sarif).unwrap_or_default());
+    serde_json::to_string_pretty(&sarif).unwrap_or_default()
 }
 
 fn print_junit(results: &[(std::path::PathBuf, Vec<LintIssue>)], limit: usize) {
@@ -271,6 +307,7 @@ fn render_junit(results: &[(std::path::PathBuf, Vec<LintIssue>)], limit: usize) 
                 xml_escape(&format!("{}:{}", path.display(), iss.lineno))
             ));
         }
+        if shown >= limit { break; }
     }
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites><testsuite name=\"zplint\" tests=\"{shown}\" failures=\"{failures}\">\n{cases}</testsuite></testsuites>"
@@ -278,11 +315,22 @@ fn render_junit(results: &[(std::path::PathBuf, Vec<LintIssue>)], limit: usize) 
 }
 
 fn xml_escape(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&apos;")
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        // XML 1.0 forbids control characters other than tab, LF and CR.
+        if (c as u32) < 0x20 && !matches!(c, '\t' | '\n' | '\r') {
+            continue;
+        }
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            _ => out.push(c),
+        }
+    }
+    out
 }
 
 pub(crate) fn json_escape(s: &str) -> String {
@@ -353,5 +401,33 @@ mod tests {
 
         let limited = render_junit(&results, 1);
         assert!(limited.contains("tests=\"1\" failures=\"1\""), "{limited}");
+    }
+
+    #[test]
+    fn xml_escape_strips_invalid_control_chars() {
+        assert_eq!(xml_escape("a\x00b\x01c\t\n<>&\"'"), "abc\t\n&lt;&gt;&amp;&quot;&apos;");
+    }
+
+    #[test]
+    fn sarif_includes_rule_metadata() {
+        let results = vec![(
+            std::path::PathBuf::from("plugins\\a.sma"),
+            vec![
+                issue(Severity::Warning, "buffer_size"),
+                issue(Severity::Error, "abort_call"),
+            ],
+        )];
+        let sarif: serde_json::Value = serde_json::from_str(&render_sarif(&results, usize::MAX)).unwrap();
+        assert_eq!(sarif["version"], "2.1.0");
+        assert_eq!(
+            sarif["runs"][0]["results"][0]["locations"][0]["physicalLocation"]["artifactLocation"]["uri"],
+            "plugins/a.sma"
+        );
+        let rules = sarif["runs"][0]["tool"]["driver"]["rules"].as_array().unwrap();
+        assert_eq!(rules.len(), 2);
+        let abort = rules.iter().find(|r| r["id"] == "abort_call").unwrap();
+        assert_eq!(abort["defaultConfiguration"]["level"], "error");
+        assert!(abort["shortDescription"]["text"].as_str().unwrap().len() > 5);
+        assert!(abort["properties"]["category"].as_str().is_some());
     }
 }
