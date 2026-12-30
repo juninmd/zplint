@@ -267,9 +267,9 @@ fn hover(msg: &Value, docs: &HashMap<String, String>) -> Value {
         }
         return json!({ "contents": { "kind": "markdown", "value": md } });
     }
-    if let Some((name, value)) = crate::api::CONSTANTS.iter().find(|(n, _)| *n == word) {
+    if let Some(value) = crate::api::constant_tag(&word) {
         return json!({
-            "contents": { "kind": "markdown", "value": format!("```pawn\n#define {} {}\n```", name, value) }
+            "contents": { "kind": "markdown", "value": format!("```pawn\n#define {} {}\n```", word, value) }
         });
     }
     Value::Null

@@ -12,8 +12,16 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const REPO: &str = "juninmd/zplint";
 const MAX_BINARY_BYTES: u64 = 128 * 1024 * 1024;
+const MAX_CHECKSUM_BYTES: u64 = 64 * 1024;
 const AUTO_CHECK_TIMEOUT: Duration = Duration::from_secs(3);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(30);
+const ALLOWED_ASSET_HOSTS: &[&str] = &[
+    "github.com",
+    "api.github.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+    "github-releases.githubusercontent.com",
+];
 
 #[derive(Deserialize)]
 struct Release {
@@ -65,6 +73,26 @@ fn parse_checksum(text: &str) -> Option<String> {
     (hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit())).then_some(hex)
 }
 
+/// Extract the lowercased host from an `https://` URL, rejecting credentials,
+/// non-HTTPS schemes, and empty hosts.
+fn https_host(url: &str) -> Option<String> {
+    let rest = url.strip_prefix("https://")?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    if authority.is_empty() || authority.contains('@') {
+        return None;
+    }
+    let host = authority.split(':').next()?;
+    (!host.is_empty()).then(|| host.to_ascii_lowercase())
+}
+
+fn is_allowed_asset_url(url: &str) -> bool {
+    https_host(url).is_some_and(|host| ALLOWED_ASSET_HOSTS.contains(&host.as_str()))
+}
+
+fn is_github_api_url(url: &str) -> bool {
+    https_host(url).is_some_and(|host| host == "api.github.com")
+}
+
 fn agent(timeout: Duration) -> ureq::Agent {
     ureq::Agent::config_builder()
         .timeout_global(Some(timeout))
@@ -83,8 +111,14 @@ fn request(
     url: &str,
 ) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
     let mut req = agent.get(url);
-    if let Ok(token) = std::env::var("GITHUB_TOKEN") {
-        req = req.header("Authorization", format!("Bearer {token}"));
+    // Never forward GITHUB_TOKEN to release asset hosts or arbitrary URLs.
+    if is_github_api_url(url)
+        && let Ok(token) = std::env::var("GITHUB_TOKEN")
+    {
+        let token = token.trim();
+        if !token.is_empty() {
+            req = req.header("Authorization", format!("Bearer {token}"));
+        }
     }
     req.call()
 }
@@ -110,6 +144,9 @@ fn fetch_release(agent: &ureq::Agent, version: Option<&str>) -> Result<Release> 
 }
 
 fn download(agent: &ureq::Agent, url: &str) -> Result<Vec<u8>> {
+    if !is_allowed_asset_url(url) {
+        bail!("refusing to download asset from untrusted URL: {url}");
+    }
     Ok(get(agent, url)?
         .body_mut()
         .with_config()
@@ -139,8 +176,15 @@ fn download_verified(agent: &ureq::Agent, release: &Release) -> Result<Vec<u8>> 
 }
 
 fn install(new_bytes: &[u8], exe: &Path) -> Result<()> {
+    use std::io::Write;
     let staged = exe.with_extension("new");
-    std::fs::write(&staged, new_bytes).with_context(|| format!("write {}", staged.display()))?;
+    let mut file = std::fs::File::create(&staged)
+        .with_context(|| format!("write {}", staged.display()))?;
+    file.write_all(new_bytes)
+        .with_context(|| format!("write {}", staged.display()))?;
+    file.sync_all()
+        .with_context(|| format!("sync {}", staged.display()))?;
+    drop(file);
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -343,7 +387,14 @@ fn record_check(cache_path: &Path, now_secs: u64) {
 }
 
 fn download_text(agent: &ureq::Agent, url: &str) -> Result<String> {
-    Ok(get(agent, url)?.body_mut().read_to_string()?)
+    if !is_allowed_asset_url(url) {
+        bail!("refusing to download checksum from untrusted URL: {url}");
+    }
+    Ok(get(agent, url)?
+        .body_mut()
+        .with_config()
+        .limit(MAX_CHECKSUM_BYTES)
+        .read_to_string()?)
 }
 
 #[cfg(test)]
@@ -406,5 +457,22 @@ mod tests {
         assert!(is_cargo_target_exe(Path::new("C:\\repo\\target\\debug\\zplint.exe")));
         assert!(!is_cargo_target_exe(Path::new("/usr/local/bin/zplint")));
         assert!(!is_cargo_target_exe(Path::new("/home/user/.cargo/bin/zplint")));
+    }
+
+    #[test]
+    fn validates_github_urls_and_scopes_token_host() {
+        assert!(is_github_api_url("https://api.github.com/repos/juninmd/zplint/releases/latest"));
+        assert!(!is_github_api_url("https://github.com/juninmd/zplint/releases/download/v1/bin"));
+        assert!(!is_github_api_url("https://objects.githubusercontent.com/some-asset"));
+        assert!(!is_github_api_url("https://api.github.com@evil.example/repos"));
+        assert!(!is_github_api_url("http://api.github.com/repos/juninmd/zplint/releases/latest"));
+
+        assert!(is_allowed_asset_url("https://github.com/juninmd/zplint/releases/download/v1/zplint"));
+        assert!(is_allowed_asset_url("https://objects.githubusercontent.com/github-production-release-asset/123"));
+        assert!(is_allowed_asset_url("https://release-assets.githubusercontent.com/123"));
+        assert!(!is_allowed_asset_url("http://github.com/juninmd/zplint/releases/download/v1/zplint"));
+        assert!(!is_allowed_asset_url("https://evil.example/zplint"));
+        assert!(!is_allowed_asset_url("https://github.com.evil.example/zplint"));
+        assert!(!is_allowed_asset_url("https://user:pass@github.com/zplint"));
     }
 }

@@ -176,7 +176,7 @@ pub fn lint_source(filepath: &std::path::Path, raw: &str, config: &RulesConfig) 
 
         if config.dangerous_forward_guard {
             for (idx, (fwd, param)) in DANGEROUS_FORWARDS.iter().enumerate() {
-                if !FWD_RE[idx].is_match(stripped) { continue; }
+                if !stripped.contains(fwd) || !FWD_RE[idx].is_match(stripped) { continue; }
                 let body = enclosing_body(&lines_clean, i);
                 if has_guard(&body, param) { continue; }
                 let body_sq = squash(&body);
@@ -218,7 +218,7 @@ pub fn lint_source(filepath: &std::path::Path, raw: &str, config: &RulesConfig) 
             }
         }
 
-        if config.loop_player_guard
+        if config.loop_player_guard && stripped.contains("for")
             && let Some(var) = RE_LOOP.captures(stripped).map(|c| c.get(1).unwrap().as_str().to_string()) {
             let end = (i + 40).min(lines_clean.len());
             let mut depth = 0i32; let mut started = false; let mut body = Vec::new();
@@ -260,7 +260,7 @@ pub fn lint_source(filepath: &std::path::Path, raw: &str, config: &RulesConfig) 
             }
         }
 
-        if config.zp_class_if {
+        if config.zp_class_if && stripped.contains("zp_class_") {
             for re_fn in [&*RE_CLASS_Z, &*RE_CLASS_H] {
                 if let Some(var) = re_fn.captures(stripped).map(|c| c.get(1).unwrap().as_str().to_string()) {
                     let body = squash(&enclosing_body(&lines_clean, i));
@@ -296,7 +296,7 @@ pub fn lint_source(filepath: &std::path::Path, raw: &str, config: &RulesConfig) 
             }
         }
 
-        if config.buffer_size && let Some(caps) = RE_BUFFER.captures(stripped) {
+        if config.buffer_size && stripped.contains("get_user_") && let Some(caps) = RE_BUFFER.captures(stripped) {
             let bufsize: usize = caps.get(3).unwrap().as_str().parse().unwrap_or(64);
             let buf = caps.get(2).unwrap().as_str();
             if bufsize < 64 && crate::detectors::is_unsized_param(&param_lists[i], buf) {
@@ -317,7 +317,7 @@ pub fn lint_source(filepath: &std::path::Path, raw: &str, config: &RulesConfig) 
         // --- NEW RULES ---
 
         // 18. attacker_not_validated - fw_TakeDamage/Ham_TakeDamage handlers using attacker without guard
-        if config.attacker_not_validated && RE_TAKE_DAMAGE.is_match(stripped) {
+        if config.attacker_not_validated && (stripped.contains("TakeDamage") || stripped.contains("Takedamage")) && RE_TAKE_DAMAGE.is_match(stripped) {
             let body = enclosing_body(&lines_clean, i);
             // The signature line is dropped first: `attacker` in the parameter list is not a
             // use, and a handler that only ever touches `victim` (world damage is a legitimate
@@ -336,12 +336,12 @@ pub fn lint_source(filepath: &std::path::Path, raw: &str, config: &RulesConfig) 
         }
 
         // 19. get_user_origin - loses float precision
-        if config.get_user_origin && RE_GET_USER_ORIGIN.is_match(stripped) {
+        if config.get_user_origin && stripped.contains("get_user_origin") && RE_GET_USER_ORIGIN.is_match(stripped) {
             issues.push(iss(lineno, "get_user_origin() loses float precision - use pev(id, pev_origin) instead".into(), "get_user_origin", false));
         }
 
         // 20. task_interval_zero - set_task(0.0 or 0,
-        if config.task_interval_zero && let Some(caps) = RE_TASK_ZERO.captures(stripped) {
+        if config.task_interval_zero && stripped.contains("set_task") && let Some(caps) = RE_TASK_ZERO.captures(stripped) {
             issues.push(iss(lineno, format!("set_task with interval {} is invalid (minimum 0.1)", caps.get(1).unwrap().as_str()), "task_interval_zero", false));
         }
 
@@ -367,28 +367,30 @@ pub fn lint_source(filepath: &std::path::Path, raw: &str, config: &RulesConfig) 
 
         // 21. abort_call - abort( usage (abort(AMX_ERR_NATIVE, ...) inside a
         // registered native is the documented way to raise a native error)
-        if config.abort_call && RE_ABORT.is_match(stripped) && !stripped.contains("AMX_ERR_") {
+        if config.abort_call && stripped.contains("abort") && RE_ABORT.is_match(stripped) && !stripped.contains("AMX_ERR_") {
             issues.push(iss(lineno, "abort() causes run time error 1 - use log_error() for graceful degradation".into(), "abort_call", false));
         }
 
-        if config.message_write_outside {
+        if config.message_write_outside && stripped.contains("write_") {
             let has_write = RE_MSG_WRITE.find(stripped);
             if let Some(write_match) = has_write {
-                let begin_before_write = RE_MSG_BEGIN.find(stripped).is_some_and(|m| m.start() < write_match.start());
+                let begin_before_write = (stripped.contains("message_begin") || stripped.contains("MessageBegin"))
+                    && RE_MSG_BEGIN.find(stripped).is_some_and(|m| m.start() < write_match.start());
                 if msg_nesting == 0 && !begin_before_write {
                     issues.push(iss(lineno, "write_*() outside message_begin()/message_end() will crash the server immediately".into(), "message_write_outside", false));
                 }
             }
         }
 
-        if config.message_end_without_begin && let Some(end_match) = RE_MSG_END.find(stripped) {
-            let begin_before_end = RE_MSG_BEGIN.find(stripped).is_some_and(|m| m.start() < end_match.start());
+        if config.message_end_without_begin && (stripped.contains("message_end") || stripped.contains("MessageEnd")) && let Some(end_match) = RE_MSG_END.find(stripped) {
+            let begin_before_end = (stripped.contains("message_begin") || stripped.contains("MessageBegin"))
+                && RE_MSG_BEGIN.find(stripped).is_some_and(|m| m.start() < end_match.start());
             if msg_nesting == 0 && !begin_before_end {
                 issues.push(iss(lineno, "message_end() without message_begin() will crash the server immediately".into(), "message_end_without_begin", false));
             }
         }
 
-        if config.hardcoded_message_id {
+        if config.hardcoded_message_id && stripped.contains("message_begin") {
             for function in ["message_begin", "emessage_begin"] {
                 for args in extract_call_args(stripped, function) {
                     if args.get(1).is_some_and(|arg| arg.trim().chars().all(|ch| ch.is_ascii_digit())) {
@@ -398,14 +400,14 @@ pub fn lint_source(filepath: &std::path::Path, raw: &str, config: &RulesConfig) 
             }
         }
 
-        if config.array_random_empty && let Some(caps) = RE_ARRAY_RANDOM_SIZE.captures(stripped) {
+        if config.array_random_empty && stripped.contains("random_num") && stripped.contains("Array") && let Some(caps) = RE_ARRAY_RANDOM_SIZE.captures(stripped) {
             let array_name = caps.get(1).unwrap().as_str();
             if !has_array_size_guard(&enclosing_body(&lines_clean, i), array_name) {
                 issues.push(iss(lineno, format!("random_num(0, ArraySize({}) - 1) can produce an invalid index when the array is empty; guard ArraySize({}) > 0 first", array_name, array_name), "array_random_empty", false));
             }
         }
 
-        if config.fopen_close && let Some(caps) = RE_FOPEN_ASSIGN.captures(stripped) {
+        if config.fopen_close && stripped.contains("fopen") && let Some(caps) = RE_FOPEN_ASSIGN.captures(stripped) {
             let file_handle = caps.get(1).unwrap().as_str();
             if !squash(&enclosing_body(&lines_clean, i)).contains(&format!("fclose({})", file_handle)) {
                 issues.push(iss(lineno, format!("fopen handle \"{}\" is not closed with fclose({}) in this function", file_handle, file_handle), "fopen_close", false));
@@ -414,7 +416,7 @@ pub fn lint_source(filepath: &std::path::Path, raw: &str, config: &RulesConfig) 
 
         // 22. nested_message - message_begin before message_end
         if config.nested_message {
-            if RE_MSG_BEGIN.is_match(stripped) {
+            if (stripped.contains("message_begin") || stripped.contains("MessageBegin")) && RE_MSG_BEGIN.is_match(stripped) {
                 // `if (..) message_begin(A) else message_begin(B)` is one message, not nesting
                 let prev = lines_clean[..i].iter().rev().find(|l| !l.trim().is_empty()).map(|l| l.trim()).unwrap_or("");
                 let else_branch = prev == "else" || prev.starts_with("else ") || prev.starts_with("else{");
@@ -424,18 +426,18 @@ pub fn lint_source(filepath: &std::path::Path, raw: &str, config: &RulesConfig) 
                 if !else_branch { msg_nesting += 1; }
                 _msg_begin_lineno = lineno;
             }
-            if RE_MSG_END.is_match(stripped) {
+            if (stripped.contains("message_end") || stripped.contains("MessageEnd")) && RE_MSG_END.is_match(stripped) {
                 msg_nesting = 0i32.max(msg_nesting - 1);
             }
         }
 
         // 23. hardcoded_maxplayers - runtime loop using #define MAXPLAYERS 32
-        if config.hardcoded_maxplayers && has_hardcoded_maxplayers && RE_MAXPLAYERS_LOOP.is_match(stripped) {
+        if config.hardcoded_maxplayers && has_hardcoded_maxplayers && stripped.contains("MAXPLAYERS") && RE_MAXPLAYERS_LOOP.is_match(stripped) {
             issues.push(iss(lineno, "loop uses hardcoded MAXPLAYERS 32 as runtime player count; use get_maxplayers() or cached MaxClients".into(), "hardcoded_maxplayers", false));
         }
 
         // 24. precache_outside_precache - precache_* outside plugin_precache()
-        if config.precache_outside_precache && RE_PRECACHE_ANY.is_match(stripped) {
+        if config.precache_outside_precache && stripped.contains("precache_") && RE_PRECACHE_ANY.is_match(stripped) {
             // Check if we're inside plugin_precache() or plugin_init()
             let body = enclosing_body(&lines_clean, i);
             let is_in_precache = body.contains("plugin_precache");
@@ -451,7 +453,7 @@ pub fn lint_source(filepath: &std::path::Path, raw: &str, config: &RulesConfig) 
         }
 
         // 25. zp_class_register outside plugin_precache()
-        if config.zp_class_if && RE_CLASS_REG.is_match(stripped) && has_precache_func && has_init_func {
+        if config.zp_class_if && stripped.contains("zp_class_") && RE_CLASS_REG.is_match(stripped) && has_precache_func && has_init_func {
             let body = enclosing_body(&lines_clean, i);
             if body.contains("plugin_init") && !body.contains("plugin_precache") {
                 issues.push(iss(lineno, "zp_class_*_register() called in plugin_init() instead of plugin_precache() (will crash server)".into(), "zp_class_in_init", false));
